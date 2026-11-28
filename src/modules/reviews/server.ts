@@ -10,6 +10,7 @@ import { getDocsContext } from "@/modules/docs/access";
 import { levelAtLeast } from "@/modules/docs/folder-permissions";
 import { nameKey, storageKey, versionLabel } from "@/modules/docs/logic";
 import { syncSheetsForVersion } from "@/modules/docs/sheets-server";
+import { notify } from "@/modules/notifications/server";
 import {
   dueDate,
   isApproved,
@@ -101,12 +102,43 @@ export async function createReview(input: {
           },
         });
         return review;
+      }).then(async (review) => {
+        await notifyReviewers(review.id, input.initiatorId);
+        return review;
       });
     } catch (e) {
       if (!isUniqueViolation(e) || attempt === 2) throw e;
     }
   }
   throw new Error("unreachable");
+}
+
+/** Tells the reviewers of a review's current step that it's their turn (email / WhatsApp, item 13). */
+export async function notifyReviewers(reviewId: string, actorId: string) {
+  try {
+    const review = await db.review.findUnique({
+      where: { id: reviewId },
+      include: { project: { select: { name: true, timezone: true } }, workflow: { include: { steps: true } }, initiator: { select: { name: true } }, _count: { select: { documents: true } } },
+    });
+    if (!review || review.status !== "OPEN") return;
+    const step = review.workflow.steps.find((s) => s.order === review.currentStep);
+    if (!step) return;
+    const [members, grants] = await Promise.all([projectMembers(review.projectId), db.servicePermission.findMany({ where: { projectId: review.projectId } })]);
+    const reviewers = eligibleReviewers(members, grants as Parameters<typeof effectiveLevel>[2], toStepDef(step)).map((m) => m.userId);
+    const files = review._count.documents;
+    const due = review.stepDueAt ? ` by ${new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeZone: review.project.timezone }).format(review.stepDueAt)}` : "";
+    await notify({
+      projectId: review.projectId,
+      actorId,
+      userIds: reviewers,
+      kind: "review.assigned",
+      title: `Review #${review.number} needs your decision`,
+      body: `"${review.name}" (${files} file${files === 1 ? "" : "s"}) is at step ${step.order} "${step.name}" on ${review.project.name}. Please review it${due}.${review.initiator ? ` Started by ${review.initiator.name}.` : ""}`,
+      link: `/projects/${review.projectId}/reviews/${review.id}`,
+    });
+  } catch (e) {
+    console.error("reviews: could not notify reviewers", e);
+  }
 }
 
 /**
@@ -146,6 +178,7 @@ export async function advanceReview(reviewId: string, actorId: string): Promise<
         });
       return r.count > 0;
     });
+    if (moved) await notifyReviewers(reviewId, actorId);
     return moved ? "next" : "waiting";
   }
 

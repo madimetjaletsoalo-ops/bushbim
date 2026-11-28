@@ -8,7 +8,7 @@ import type { ActionState } from "@/modules/admin/types";
 import { getDocsContext } from "@/modules/docs/access";
 import { levelAtLeast } from "@/modules/docs/folder-permissions";
 import { MAX_RECIPIENTS, expiryFrom, mergeRecipients, parseEmails, sendSchema, transmittalLabel } from "./logic";
-import { canSend, createTransmittal, ownsTransmittal } from "./server";
+import { canSend, createTransmittal, emailTransmittal, ownsTransmittal } from "./server";
 
 // See server.ts for the access rules. Every mutation writes an AuditEvent.
 
@@ -61,6 +61,7 @@ export async function sendTransmittal(projectId: string, _: ActionState, form: F
     versions: versionIds.map((id) => versions.find((v) => v.id === id)!).map((v) => ({ id: v.id, fileName: v.document.name, number: v.number, size: v.size })),
     recipients,
   });
+  await emailTransmittal(t.id);
   revalidatePath(`/projects/${projectId}/transmittals`, "layout");
   redirect(`/projects/${projectId}/transmittals/${t.id}`);
 }
@@ -81,4 +82,23 @@ export async function revokeTransmittal(projectId: string, transmittalId: string
       });
   });
   revalidatePath(`/projects/${projectId}/transmittals`, "layout");
+}
+
+/** Emails one recipient their link again (e.g. after a failed send). Sender or a manager only. */
+export async function resendTransmittalEmail(projectId: string, recipientId: string): Promise<ActionState> {
+  if (!idSchema.safeParse(recipientId).success) return fail("Recipient not found.");
+  const ctx = await getDocsContext(projectId);
+  const r = await db.transmittalRecipient.findFirst({ where: { id: recipientId, transmittal: { projectId } }, include: { transmittal: true } });
+  if (!r || !ownsTransmittal(ctx, r.transmittal)) return fail("Recipient not found.");
+  if (r.transmittal.revokedAt || r.transmittal.expiresAt <= new Date()) return fail("This transmittal's links no longer work.");
+  if (r.emailStatus === "QUEUED" || (r.emailedAt && Date.now() - r.emailedAt.getTime() < 60_000)) return fail("An email went to this recipient less than a minute ago.");
+  await db.$transaction([
+    db.transmittalRecipient.update({ where: { id: r.id }, data: { emailStatus: "QUEUED", emailError: null } }),
+    db.auditEvent.create({
+      data: { actorId: ctx.user.id, projectId, action: "transmittal.email_resent", details: { transmittalId: r.transmittalId, number: r.transmittal.number, email: r.email } },
+    }),
+  ]);
+  await emailTransmittal(r.transmittalId, [r.id]);
+  revalidatePath(`/projects/${projectId}/transmittals/${r.transmittalId}`);
+  return { ok: true, message: `Emailing ${r.email} again.` };
 }

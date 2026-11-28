@@ -6,12 +6,12 @@ import { badge, btnDanger, card, input, label, td, th } from "@/components/ui";
 import { db } from "@/lib/db";
 import { requireProjectAdmin } from "@/lib/auth";
 import { SERVICE_LABELS, type ServiceKey } from "@/lib/permissions";
-import { addMember, bulkInvite, removeMember, updateMember } from "@/modules/admin/actions";
+import { addMember, bulkInvite, removeMember, resendInvite, updateMember } from "@/modules/admin/actions";
 
 export default async function MembersPage({ params, searchParams }: { params: Promise<{ projectId: string }>; searchParams: Promise<{ q?: string }> }) {
   const { projectId } = await params;
   const { q = "" } = await searchParams;
-  const { user } = await requireProjectAdmin(projectId);
+  const { user, project } = await requireProjectAdmin(projectId);
   const [members, companies, roles] = await Promise.all([
     db.projectMember.findMany({
       where: {
@@ -30,6 +30,19 @@ export default async function MembersPage({ params, searchParams }: { params: Pr
     db.company.findMany({ where: { accountId: user.accountId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     db.role.findMany({ where: { accountId: user.accountId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
+
+  // the latest invite email to each member who hasn't joined yet
+  const invitedIds = members.filter((m) => m.status === "INVITED").map((m) => m.userId);
+  const invites = invitedIds.length
+    ? await db.notification.findMany({
+        where: { userId: { in: invitedIds }, kind: "invite" },
+        include: { deliveries: { where: { channel: "EMAIL" }, select: { status: true, error: true } } },
+        orderBy: { createdAt: "desc" },
+      })
+    : [];
+  const lastInvite = new Map<string, (typeof invites)[number]>();
+  for (const n of invites) if (!lastInvite.has(n.userId)) lastInvite.set(n.userId, n);
+  const fmt = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: project.timezone });
 
   return (
     <div className="space-y-6">
@@ -71,9 +84,22 @@ export default async function MembersPage({ params, searchParams }: { params: Pr
                   <span className={`${badge} ${m.status === "ACTIVE" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
                     {m.status === "ACTIVE" ? "Active" : "Invited"}
                   </span>
-                  {m.status === "INVITED" && m.user.inviteToken && (
-                    <div className="mt-1"><CopyButton path={`/invite/${m.user.inviteToken}`} /></div>
-                  )}
+                  {m.status === "INVITED" && m.user.inviteToken && (() => {
+                    const inv = lastInvite.get(m.userId);
+                    const d = inv?.deliveries[0];
+                    const state = !inv || !d ? "Invite not emailed yet" : d.status === "SENT" ? `Invite emailed ${fmt.format(inv.createdAt)}` : d.status === "QUEUED" ? "Sending invite…" : d.status === "SKIPPED" ? "Email isn't set up: copy the link" : "Invite email failed";
+                    return (
+                      <div className="mt-1 space-y-1" data-testid="invite-state">
+                        <p className={`text-xs ${d?.status === "FAILED" ? "text-red-700" : "text-ink-soft"}`} title={d?.error ?? undefined} data-status={d?.status ?? "NONE"}>{state}</p>
+                        <div className="flex flex-wrap gap-x-3 gap-y-1">
+                          <CopyButton path={`/invite/${m.user.inviteToken}`} />
+                          <ActionForm action={resendInvite.bind(null, projectId, m.id)} testId="resend-invite">
+                            <SubmitButton className="text-xs font-medium text-brand hover:underline">{inv ? "Email again" : "Email invite"}</SubmitButton>
+                          </ActionForm>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </td>
                 <td className={`${td} whitespace-nowrap`}>
                   <details className="group relative">

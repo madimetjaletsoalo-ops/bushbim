@@ -22,6 +22,7 @@ The workflows follow the established BIM 360 / Autodesk Construction Cloud model
 | Platform: full-text search (text read in the background from PDFs, **OCR of scanned PDFs and photos of documents with tesseract**, Word and Excel, indexed with Postgres `tsvector`); one search across documents, issues, reviews and transmittals with highlighted snippets, phrases, OR and exclusions; **naming-pattern and regular-expression filters on names, including "doesn't match" to find files off the naming convention**; results respect folder and module access | ✅ Built (item 11) |
 | Platform: **installable app (PWA) that works offline**: sheets, issues and checklists opened recently (plus Issues, New issue and Checklists, kept ahead of time) open without a connection; new issues, checklist answers and photos made offline are kept on the device and sync when the connection is back, applied once each, with **conflict notices** (keep theirs or use mine) when someone else changed the same thing; notifications (issue or checklist assigned, issue status changed, new comment) by email and **WhatsApp (Cloud API, opt-in per user, STOP to opt out)** | ✅ Built (item 12) |
 | Platform: email (SMTP or Resend, set by environment variables): **invites are emailed** with the join link when someone is added (one email listing every project when added to several at once; "Email again" on the members page, with each invite's delivery status), people who already have an account hear they were added, **transmittal recipients get their own download link by email** (status and "Email again" per recipient), **reviewers are emailed when a review reaches their step**; every user can choose a **daily digest**: one email each morning instead of one per message | ✅ Built (item 13) |
+| Platform: reports and exports: a **project dashboard** with counts (open, overdue and closed issues with a status bar; checklists completed, in progress, not started and overdue; today's log, logs this month, man-hours and missing logs over 7 days; documents, open reviews and transmittals), an **issue summary** by status, company (the assignee's company) and location, **checklist completion** by template, company and location (with items answered), and a **daily log range** (day by day, labour per company, days without a log); each downloads as CSV or PDF for a chosen date range, counts only what the member could see in the module, and is written to the activity log | ✅ Built (item 14) |
 
 ## Stack
 
@@ -67,10 +68,11 @@ src/modules/daily-logs/     Daily Logs: access, publishing rules, labour totals,
 src/modules/checklists/     Checklists: access, answers, progress, starter templates (pure + unit tested), server actions, photo items, PDF export
 src/modules/issues/         Issues: access rules, statuses, filters, dates, attributes and CSV (pure + unit tested), server actions, defaults; pins and photos (media*.ts)
 src/modules/transmittals/   Transmittals: recipient parsing, signed link tokens, expiry and search (pure + unit tested), server actions, public link resolver
+src/modules/reports/        Reports: date ranges, issue/checklist/daily log summaries and CSV (pure + unit tested), PDF layouts, loaders and dashboard counts that reuse each module's visibility rules
 src/modules/reviews/        Reviews: workflow/step logic (pure + unit tested), server actions, auto-start, copy approved, PDF export
 src/modules/docs/           Document Control: server actions, folder permissions (pure resolver + per-request access check), folder/sort/version logic, signed upload tokens
 src/app/(auth)/             login, signup, invite acceptance
-src/app/(app)/projects/[projectId]/{admin,docs,reviews,transmittals,issues,checklists,daily-logs,search}/   modules
+src/app/(app)/projects/[projectId]/{admin,docs,reviews,transmittals,issues,checklists,daily-logs,search,reports}/   modules
 src/app/(public)/t/[token]  no-login transmittal download page (files via /api/t/[token]/[fileId])
 ```
 

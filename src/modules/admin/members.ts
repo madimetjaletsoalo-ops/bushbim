@@ -19,7 +19,7 @@ export async function upsertMember(
   accountId: string,
   projectId: string,
   input: MemberInput,
-): Promise<{ created: boolean; userId: string }> {
+): Promise<{ created: boolean; userId: string; invited: boolean }> {
   const email = input.email.trim().toLowerCase();
   let user = await tx.user.findUnique({ where: { email } });
   if (user && user.accountId !== accountId) {
@@ -45,5 +45,5 @@ export async function upsertMember(
     if (input.roleIds.length)
       await tx.memberRole.createMany({ data: input.roleIds.map((roleId) => ({ memberId: member.id, roleId })) });
   }
-  return { created: !existing, userId: user.id };
+  return { created: !existing, userId: user.id, invited: !user.passwordHash };
 }

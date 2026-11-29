@@ -14,6 +14,7 @@ const STATUS_STYLE: Record<string, string> = {
   SKIPPED: "bg-gray-100 text-gray-700",
 };
 const STATUS_LABEL: Record<string, string> = { SENT: "Sent", QUEUED: "Sending", FAILED: "Failed", SKIPPED: "Not sent" };
+const statusLabel = (d: { status: string; digest: boolean }) => (d.digest && d.status === "QUEUED" ? "In the next digest" : d.digest && d.status === "SENT" ? "Sent in digest" : STATUS_LABEL[d.status]);
 
 export default async function NotificationsPage() {
   const user = await requireUser();
@@ -32,7 +33,7 @@ export default async function NotificationsPage() {
       <div>
         <h1 className="text-2xl font-semibold">Notifications</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Get a message when an issue or checklist is assigned to you, or when an issue you watch changes status or gets a comment.
+          Get a message when an issue, checklist or review is assigned to you, when you are added to a project, or when an issue you watch changes status or gets a comment.
         </p>
       </div>
 
@@ -43,6 +44,16 @@ export default async function NotificationsPage() {
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" name="emailNotifications" defaultChecked={user.emailNotifications} className="mt-0.5" />
               <span>Email me at <strong>{user.email}</strong></span>
+            </label>
+            <label className="ml-6 flex items-start gap-2 text-sm">
+              <input type="checkbox" name="emailDigest" defaultChecked={user.emailDigest} className="mt-0.5" data-testid="email-digest" />
+              <span>
+                Send one daily digest instead of an email for each message
+                <span className="block text-xs text-ink-soft">
+                  Sent each morning at about 06:00 (South African time) when there is something new. Invites and tests still arrive straight away.
+                  {user.digestSentAt && <> Last digest: {fmt.format(user.digestSentAt)}.</>}
+                </span>
+              </span>
             </label>
             {!emailReady && <p className="text-xs text-ink-soft">Email sending isn&apos;t set up on this server yet, so messages are recorded but not sent.</p>}
           </fieldset>
@@ -111,9 +122,9 @@ export default async function NotificationsPage() {
                     <td className={td}>
                       <ul className="space-y-1">
                         {n.deliveries.map((d) => (
-                          <li key={d.id} className="whitespace-nowrap" data-testid={`delivery-${d.channel.toLowerCase()}`} data-status={d.status} title={d.error ?? undefined}>
+                          <li key={d.id} className="whitespace-nowrap" data-testid={`delivery-${d.channel.toLowerCase()}`} data-status={d.status} data-digest={d.digest ? "1" : "0"} title={d.error ?? undefined}>
                             <span className="mr-1 text-xs">{d.channel === "WHATSAPP" ? "WhatsApp" : "Email"}</span>
-                            <span className={`${badge} ${STATUS_STYLE[d.status]}`}>{STATUS_LABEL[d.status]}</span>
+                            <span className={`${badge} ${STATUS_STYLE[d.status]}`}>{statusLabel(d)}</span>
                           </li>
                         ))}
                       </ul>

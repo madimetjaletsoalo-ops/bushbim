@@ -133,6 +133,12 @@ model Project {
   /// site coordinates (decimal degrees), used for Daily Log weather
   latitude           Float?
   longitude          Float?
+  /// account admins can mark a project as a template; new projects can copy its setup (item 15)
+  isTemplate         Boolean                @default(false)
+  /// the template this project was created from, if any
+  templateId         String?
+  template           Project?               @relation("ProjectTemplate", fields: [templateId], references: [id], onDelete: SetNull)
+  createdFromThis    Project[]              @relation("ProjectTemplate")
   createdAt          DateTime               @default(now())
   members            ProjectMember[]
   permissions        ServicePermission[]
@@ -162,6 +168,7 @@ model Project {
   offlineChanges     OfflineChange[]
 
   @@unique([accountId, name])
+  @@index([accountId, isTemplate])
 }
 
 enum AccessLevel {

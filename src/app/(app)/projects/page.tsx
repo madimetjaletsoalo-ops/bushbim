@@ -2,11 +2,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
-import { btn, card, input, label } from "@/components/ui";
+import { badge, btn, card, input, label } from "@/components/ui";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
 import { projectInitials } from "@/lib/projects";
 import { createProject } from "@/modules/admin/actions";
+import { templateBlurb } from "@/modules/templates/logic";
+import { templateCounts } from "@/modules/templates/server";
 
 const CURRENCIES = ["ZAR", "USD", "EUR", "BWP", "KES", "TZS", "NAD", "MUR", "RWF", "ZMW", "NGN", "MAD"];
 const TIMEZONES = ["Africa/Johannesburg", "Africa/Gaborone", "Africa/Windhoek", "Africa/Nairobi", "Africa/Dar_es_Salaam", "Africa/Kigali", "Africa/Lusaka", "Africa/Lagos", "Africa/Casablanca", "Indian/Mauritius", "Indian/Mahe"];
@@ -19,6 +21,12 @@ export default async function ProjectsPage() {
     include: { _count: { select: { members: true } } },
     orderBy: { createdAt: "desc" },
   });
+  // template projects offered under "Start from" (item 15)
+  const templates = isAdmin
+    ? await Promise.all(
+        projects.filter((p) => p.isTemplate).map(async (p) => ({ id: p.id, name: p.name, blurb: templateBlurb(await templateCounts(p.id)) })),
+      )
+    : [];
   return (
     <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -36,6 +44,25 @@ export default async function ProjectsPage() {
           <section aria-label="Create project" className={`${card} mt-3 p-5`}>
             <ActionForm action={createProject}>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className={label} htmlFor="templateId">Start from</label>
+                  <select className={input} id="templateId" name="templateId" defaultValue="">
+                    <option value="">Blank project</option>
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        Template: {t.name} ({t.blurb})
+                      </option>
+                    ))}
+                  </select>
+                  {templates.length > 0 ? (
+                    <label className="mt-2 flex items-start gap-2 text-sm">
+                      <input type="checkbox" name="withMembers" className="mt-0.5 h-4 w-4" />
+                      <span>Also add the template&rsquo;s members (they get an invite or a notice)</span>
+                    </label>
+                  ) : (
+                    <p className="mt-1 text-xs text-ink-soft">To reuse a setup, open a project&rsquo;s Admin › Template and mark it as a template.</p>
+                  )}
+                </div>
                 <div className="sm:col-span-2 lg:col-span-1">
                   <label className={label} htmlFor="name">Name</label>
                   <input className={input} id="name" name="name" placeholder="Okavango Tented Camp" required />
@@ -117,7 +144,10 @@ export default async function ProjectsPage() {
                   <div className="p-4">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <h2 className="text-lg font-semibold">{p.name}</h2>
-                      {p.code && <span className="font-mono text-xs text-ink-soft">{p.code}</span>}
+                      <span className="flex items-center gap-2">
+                        {p.isTemplate && <span className={`${badge} bg-emerald-100 text-emerald-800`}>Template</span>}
+                        {p.code && <span className="font-mono text-xs text-ink-soft">{p.code}</span>}
+                      </span>
                     </div>
                     <p className="mt-1 text-sm text-ink-soft">
                       {[p.type, p.location, p.country].filter(Boolean).join(" · ") || "No details yet"}

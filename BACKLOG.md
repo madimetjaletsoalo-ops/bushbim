@@ -44,7 +44,7 @@ The product owner can reorder, add or delete items at any time. Write each new i
   Done when: invites and assignments send email (SMTP/Resend via env); each user has a daily digest preference.
 - [x] **14. Reports and exports** (2026-11-29). Reports tab with a project dashboard (issue, checklist, daily log and document counts for the modules you can open); issue summary by status, company and location; checklist completion by template, company and location; daily log range with labour per company and days without a log; each as CSV or PDF with a date range, counting only what the member can see, and every export in the activity log.
   Done when: there are an issue summary (by status, company and location), checklist completion and daily log range reports as PDF/CSV, and a project dashboard with counts.
-- [ ] **15. Project templates**
+- [x] **15. Project templates** (2026-11-30). Account admins mark a project as a template; new projects can start from it and copy its subfolders and folder permissions, role/company service permissions, issue types/statuses/root causes/attributes, active checklist templates, daily log settings and title-block regions, optionally its members with their grants; the template page shows what it holds and the projects made from it.
   Done when: a project can be created from a template that copies its folders, roles, permissions, issue types/statuses and checklist templates.
 - [ ] **16. Locations tree**
   Done when: the resort hierarchy Site → Zone → Villa/Suite → Room can be built and imported from CSV, and is used by issues, checklists and photos.

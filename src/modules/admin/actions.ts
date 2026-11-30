@@ -13,6 +13,7 @@ const actorOf = (user: { id: string; name: string; account: { name: string } }) 
 import { LEVELS, SERVICES } from "@/lib/permissions";
 import { parseInviteCsv } from "@/lib/csv";
 import { ensureRootFolders } from "@/modules/docs/roots";
+import { copyProjectSetup } from "@/modules/templates/server";
 import { announceMembership, sendInvite } from "@/modules/notifications/invites";
 import { upsertMember } from "./members";
 import type { ActionState } from "./types";
@@ -131,6 +132,9 @@ const projectSchema = z.object({
   timezone: z.string().trim().max(60).default("Africa/Johannesburg"),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  /// item 15: copy the setup of this template project ("" = blank project)
+  templateId: z.string().max(64).optional(),
+  withMembers: z.literal("on").optional(),
 });
 
 export async function createProject(_: ActionState, form: FormData): Promise<ActionState> {
@@ -140,7 +144,12 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
   const d = parsed.data;
   if (await db.project.findFirst({ where: { accountId: user.accountId, name: d.name } }))
     return fail("A project with this name already exists.");
-  const project = await db.$transaction(async (tx) => {
+  const template = d.templateId
+    ? await db.project.findFirst({ where: { id: d.templateId, accountId: user.accountId, isTemplate: true }, select: { id: true, name: true } })
+    : null;
+  if (d.templateId && !template) return fail("That template is no longer available. Pick another one.");
+  const withMembers = !!template && d.withMembers === "on";
+  const { project, copied } = await db.$transaction(async (tx) => {
     const p = await tx.project.create({
       data: {
         accountId: user.accountId,
@@ -153,6 +162,7 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
         timezone: d.timezone,
         startDate: d.startDate ? new Date(d.startDate) : null,
         endDate: d.endDate ? new Date(d.endDate) : null,
+        templateId: template?.id ?? null,
       },
     });
     // creator becomes project admin with every service
@@ -160,9 +170,16 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
       data: { projectId: p.id, userId: user.id, accessLevel: "PROJECT_ADMIN", status: "ACTIVE", services: [...SERVICES] },
     });
     await ensureRootFolders(tx, p.id, user.id);
+    const copied = template ? await copyProjectSetup(tx, { sourceId: template.id, targetId: p.id, actorId: user.id, withMembers }) : null;
     await audit(tx, user.id, p.id, "project.created", { name: p.name });
-    return p;
-  });
+    if (template && copied) {
+      const { memberUserIds, ...counts } = copied;
+      await audit(tx, user.id, p.id, "project.created_from_template", { template: template.name, templateId: template.id, members: memberUserIds.length, ...counts });
+    }
+    return { project: p, copied };
+  }, { timeout: 60_000, maxWait: 10_000 });
+  // people copied from the template hear about the new project (an invite if they haven't joined yet)
+  for (const userId of copied?.memberUserIds ?? []) await announceMembership(actorOf(user), userId, [{ id: project.id, name: project.name }]);
   redirect(`/projects/${project.id}/admin/members`);
 }
 

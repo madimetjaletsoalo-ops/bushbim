@@ -49,6 +49,8 @@ export default defineConfig({
         RESEND_API_URL: `http://localhost:${MESSAGING_PORT}`,
         RESEND_API_KEY: "test-resend-key",
         EMAIL_FROM: "BushBIM <noreply@bushbim.test>",
+        // the daily digest job (/api/jobs/email-digest) is called by the tests with this secret
+        CRON_SECRET: "test-cron-secret-0123456789",
       },
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,

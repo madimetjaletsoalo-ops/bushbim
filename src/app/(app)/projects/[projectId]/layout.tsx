@@ -18,9 +18,10 @@ export default async function ProjectLayout({ children, params }: { children: Re
   return (
     <>
       <div className="bg-chrome text-chrome-ink">
-        <div className="flex flex-wrap items-end gap-x-6 px-4 sm:px-6">
-          <h1 className="py-3 text-xl font-medium text-white">{project.name}</h1>
-          <nav aria-label="Modules" className="-mb-px flex overflow-x-auto">
+        {/* one row from md up (the tabs scroll), so the header height stays fixed for the viewer */}
+        <div className="flex flex-wrap items-end gap-x-6 px-4 sm:px-6 md:flex-nowrap">
+          <h1 className="shrink-0 py-3 text-xl font-medium text-white md:max-w-[30%] md:truncate">{project.name}</h1>
+          <nav aria-label="Modules" className="-mb-px flex min-w-0 max-w-full overflow-x-auto">
             {can(member, "DOCS", "view", grants) && <NavLink href={`${base}/docs`}>Document Control</NavLink>}
             {can(member, "DOCS", "view", grants) && <NavLink href={`${base}/reviews`}>Reviews</NavLink>}
             {can(member, "DOCS", "view", grants) && <NavLink href={`${base}/transmittals`}>Transmittals</NavLink>}
@@ -28,6 +29,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
             {can(member, "CHECKLISTS", "view", grants) && <NavLink href={`${base}/checklists`}>Checklists</NavLink>}
             {can(member, "DAILY_LOGS", "view", grants) && <NavLink href={`${base}/daily-logs`}>Daily Logs</NavLink>}
             {(can(member, "DOCS", "view", grants) || can(member, "ISSUES", "view", grants)) && <NavLink href={`${base}/search`}>Search</NavLink>}
+            {(["DOCS", "ISSUES", "CHECKLISTS", "DAILY_LOGS"] as const).some((s) => can(member, s, "view", grants)) && <NavLink href={`${base}/reports`}>Reports</NavLink>}
             {isAdmin && <NavLink href={`${base}/admin`}>Project Admin</NavLink>}
           </nav>
         </div>

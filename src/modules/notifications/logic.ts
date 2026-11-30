@@ -37,6 +37,7 @@ export function maskPhone(e164: string): string {
 export const preferencesSchema = z
   .object({
     emailNotifications: z.boolean(),
+    emailDigest: z.boolean().default(false),
     whatsappOptIn: z.boolean(),
     whatsappNumber: z.string().max(40),
   })
@@ -50,7 +51,7 @@ export const preferencesSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Add your WhatsApp number to turn on WhatsApp notifications." });
       return z.NEVER;
     }
-    return { emailNotifications: v.emailNotifications, whatsappOptIn: v.whatsappOptIn, whatsappNumber: number };
+    return { emailNotifications: v.emailNotifications, emailDigest: v.emailDigest, whatsappOptIn: v.whatsappOptIn, whatsappNumber: number };
   });
 
 export type Prefs = { email: string; emailNotifications: boolean; whatsappOptIn: boolean; whatsappNumber: string | null };
@@ -168,5 +169,129 @@ export const KIND_LABELS: Record<string, string> = {
   "issue.status_changed": "Issue status",
   "issue.commented": "Issue comment",
   "checklist.assigned": "Checklist assigned",
+  "review.assigned": "Review to do",
+  "member.added": "Added to project",
+  invite: "Invite",
   test: "Test message",
 };
+
+// ---------- Email (item 13) ----------
+
+type Env = Record<string, string | undefined>;
+
+export type SmtpOptions = { host: string; port: number; secure: boolean; auth?: { user: string; pass: string } };
+
+/**
+ * SMTP settings from the environment: SMTP_HOST, SMTP_PORT (default 587, or 465 when SMTP_SECURE),
+ * SMTP_SECURE ("true"/"1": TLS from the start; otherwise STARTTLS when offered), SMTP_USER, SMTP_PASS.
+ * Null when SMTP_HOST is unset or the port isn't a port.
+ */
+export function smtpOptions(env: Env): SmtpOptions | null {
+  const host = env.SMTP_HOST?.trim();
+  if (!host) return null;
+  const secure = /^(1|true|yes)$/i.test(env.SMTP_SECURE?.trim() ?? "");
+  const port = env.SMTP_PORT?.trim() ? Number(env.SMTP_PORT) : secure ? 465 : 587;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  const user = env.SMTP_USER?.trim();
+  return { host, port, secure, ...(user ? { auth: { user, pass: env.SMTP_PASS ?? "" } } : {}) };
+}
+
+/** Which provider sends email: SMTP when SMTP_HOST is set, else Resend, else none. Both need EMAIL_FROM. */
+export function emailProvider(env: Env): "smtp" | "resend" | null {
+  if (!env.EMAIL_FROM?.trim()) return null;
+  if (smtpOptions(env)) return "smtp";
+  if (env.RESEND_API_KEY?.trim()) return "resend";
+  return null;
+}
+
+/** Messages that are always sent straight away, never held for the digest or switched off. */
+const ALWAYS_NOW = new Set(["test", "invite"]);
+export const isDigestible = (kind: string) => !ALWAYS_NOW.has(kind);
+/** Invites go out even if the person hasn't set any preferences yet (they have no account until they accept). */
+export const ignoresPreferences = (kind: string) => ALWAYS_NOW.has(kind);
+
+export const DIGEST_TIME_ZONE = "Africa/Johannesburg";
+export const MAX_DIGEST_ITEMS = 50;
+
+export type DigestItem = { title: string; body: string; link: string | null; projectName: string | null; createdAt: Date };
+
+/**
+ * One digest email for a user: messages grouped by project (oldest first within a project),
+ * each with its link. At most MAX_DIGEST_ITEMS are listed; the rest are counted.
+ */
+export function digestEmail(name: string, items: DigestItem[], origin: string | null, timeZone = DIGEST_TIME_ZONE): { subject: string; text: string } {
+  const n = items.length;
+  const subject = `BushBIM: your daily digest (${n} update${n === 1 ? "" : "s"})`;
+  const time = new Intl.DateTimeFormat("en-ZA", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone });
+  const groups = new Map<string, DigestItem[]>();
+  const sorted = [...items].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  for (const it of sorted.slice(0, MAX_DIGEST_ITEMS)) {
+    const key = it.projectName ?? "BushBIM";
+    groups.set(key, [...(groups.get(key) ?? []), it]);
+  }
+  const lines = [`Hello ${name},`, "", `Here is what happened on your BushBIM projects since your last digest.`];
+  for (const [project, list] of groups) {
+    lines.push("", `${project}`, "-".repeat(Math.min(project.length, 60)));
+    for (const it of list) {
+      lines.push(`• ${clip(it.title, MAX_TITLE)} (${time.format(it.createdAt)})`, `  ${clip(it.body, 300)}`);
+      if (it.link) lines.push(`  ${origin ? `${origin}${it.link}` : it.link}`);
+    }
+  }
+  if (n > MAX_DIGEST_ITEMS) lines.push("", `…and ${n - MAX_DIGEST_ITEMS} more. Open BushBIM to see everything.`);
+  lines.push("", "You get one email a day because you chose the daily digest. Change this under Account › Notifications.");
+  if (origin) lines.push(`${origin}/account/notifications`);
+  return { subject, text: lines.join("\n") };
+}
+
+/**
+ * The invite email: who invited them, to which projects, and the link to set a password.
+ * The text ends with the link (pass url "" to append it later).
+ */
+export function inviteEmail(i: { inviterName: string; organisation: string; projectNames: string[]; url: string }): { subject: string; text: string } {
+  const projects = i.projectNames.length ? i.projectNames : ["a project"];
+  const list = projects.length === 1 ? projects[0] : `${projects.slice(0, -1).join(", ")} and ${projects[projects.length - 1]}`;
+  return {
+    subject: `${clip(i.inviterName, 60)} invited you to ${clip(list, 80)} on BushBIM`,
+    text: [
+      "Hello,",
+      "",
+      `${clip(i.inviterName, 120)} (${clip(i.organisation, 120)}) invited you to ${clip(list, 300)} on BushBIM, where the project team shares drawings, issues, checklists and daily logs.`,
+      "",
+      "The link below works once. If you weren't expecting this, you can ignore this email.",
+      "",
+      "Choose your name and password here to join:",
+      i.url,
+    ].join("\n"),
+  };
+}
+
+/** The email carrying a transmittal recipient's download link. */
+export function transmittalEmail(t: {
+  label: string;
+  subject: string;
+  message: string | null;
+  senderName: string;
+  projectName: string;
+  files: { name: string; version: number }[];
+  url: string;
+  expiresAt: Date;
+  timeZone?: string;
+}): { subject: string; text: string } {
+  const until = new Intl.DateTimeFormat("en-ZA", { dateStyle: "long", timeZone: t.timeZone ?? DIGEST_TIME_ZONE }).format(t.expiresAt);
+  const shown = t.files.slice(0, 30);
+  return {
+    subject: `${t.label}: ${clip(t.subject, 100)} (${t.projectName})`,
+    text: [
+      `${t.senderName} sent you ${t.files.length} file${t.files.length === 1 ? "" : "s"} from ${t.projectName} on BushBIM.`,
+      ...(t.message ? ["", clip(t.message, 2000)] : []),
+      "",
+      ...shown.map((f) => `• ${f.name} (V${f.version})`),
+      ...(t.files.length > shown.length ? [`…and ${t.files.length - shown.length} more`] : []),
+      "",
+      `Download them here (no sign-in needed) until ${until}:`,
+      t.url,
+      "",
+      "This link is for you only. Downloads are recorded in the transmittal log.",
+    ].join("\n"),
+  };
+}

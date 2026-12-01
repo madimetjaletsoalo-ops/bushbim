@@ -7,7 +7,9 @@ import { db } from "@/lib/db";
 import { getDocsContext } from "@/modules/docs/access";
 import { levelAtLeast } from "@/modules/docs/folder-permissions";
 import { formatBytes, versionLabel } from "@/modules/docs/logic";
-import { revokeTransmittal } from "@/modules/transmittals/actions";
+import { ActionForm } from "@/components/ActionForm";
+import { SubmitButton } from "@/components/SubmitButton";
+import { resendTransmittalEmail, revokeTransmittal } from "@/modules/transmittals/actions";
 import { LINK_STATE_BADGE, LINK_STATE_LABEL, linkState, transmittalLabel } from "@/modules/transmittals/logic";
 import { canSeeTransmittal, linkPath, ownsTransmittal } from "@/modules/transmittals/server";
 
@@ -30,6 +32,7 @@ export default async function TransmittalPage({ params }: { params: Promise<{ pr
   const recipients = owner ? t.recipients : t.recipients.filter((r) => r.userId === ctx.user.id);
   const fmt = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeStyle: "short", timeZone: ctx.project.timezone });
   const base = `/projects/${projectId}`;
+  const EMAIL_LABEL = { QUEUED: "Sending…", SENT: "Emailed", FAILED: "Email failed", SKIPPED: "Not emailed" } as const;
 
   return (
     <div className="space-y-5">
@@ -80,6 +83,7 @@ export default async function TransmittalPage({ params }: { params: Promise<{ pr
           <thead className="border-b border-line bg-muted/50">
             <tr>
               <th className={th}>Recipient</th>
+              <th className={th}>Email</th>
               <th className={`${th} hidden sm:table-cell`}>Opened</th>
               <th className={th}>Downloads</th>
               <th className={th}><span className="sr-only">Link</span></th>
@@ -92,6 +96,20 @@ export default async function TransmittalPage({ params }: { params: Promise<{ pr
                   <span className="break-all">{r.name ?? r.email}</span>
                   {r.name && <span className="block break-all text-xs text-ink-soft">{r.email}</span>}
                   {!r.userId && <span className="block text-xs text-ink-soft">External</span>}
+                </td>
+                <td className={td} data-testid="recipient-email" data-status={r.emailStatus ?? "NONE"}>
+                  {r.emailStatus ? (
+                    <span className={`text-xs ${r.emailStatus === "FAILED" ? "text-red-700" : "text-ink-soft"}`} title={r.emailError ?? undefined}>
+                      {EMAIL_LABEL[r.emailStatus]}{r.emailStatus === "SENT" && r.emailedAt ? ` ${fmt.format(r.emailedAt)}` : ""}
+                    </span>
+                  ) : (
+                    <span className="text-xs text-ink-soft">Link only</span>
+                  )}
+                  {owner && state === "active" && r.emailStatus !== "QUEUED" && (
+                    <ActionForm action={resendTransmittalEmail.bind(null, projectId, r.id)} testId="resend-transmittal-email">
+                      <SubmitButton className="text-xs font-medium text-brand hover:underline">Email again</SubmitButton>
+                    </ActionForm>
+                  )}
                 </td>
                 <td className={`${td} hidden whitespace-nowrap sm:table-cell`}>{r.firstOpenedAt ? fmt.format(r.firstOpenedAt) : <span className="text-ink-soft">Not yet</span>}</td>
                 <td className={td}>{r._count.downloads}</td>

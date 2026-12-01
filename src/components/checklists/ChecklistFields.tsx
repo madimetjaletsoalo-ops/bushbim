@@ -33,7 +33,7 @@ export function ChecklistFields({ ctx, defaults = {}, idPrefix, titlePlaceholder
           <option value="">No location</option>
           {ctx.locationPaths.map((l) => <option key={l.id} value={l.id}>{l.path}</option>)}
         </select>
-        {ctx.locationPaths.length === 0 && <p className="mt-1 text-xs text-ink-soft">Locations are set up under Issues › Settings.</p>}
+        {ctx.locationPaths.length === 0 && <p className="mt-1 text-xs text-ink-soft">Locations are set up on the Locations page.</p>}
       </div>
       <div>
         <label className={label} htmlFor={id("due")}>Due date</label>

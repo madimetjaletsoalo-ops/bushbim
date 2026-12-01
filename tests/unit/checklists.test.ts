@@ -166,7 +166,8 @@ describe("input helpers", () => {
     expect(d.dueDate?.toISOString()).toBe("2026-12-01T00:00:00.000Z");
   });
   it("parses list filters", () => {
-    expect(parseListFilters({ status: "OPEN", mine: "1", q: " CL-2 " })).toEqual({ status: "OPEN", mine: true, q: "CL-2" });
+    expect(parseListFilters({ status: "OPEN", mine: "1", q: " CL-2 " })).toEqual({ status: "OPEN", mine: true, q: "CL-2", location: "" });
+    expect(parseListFilters({ location: "loc1" }).location).toBe("loc1");
     expect(parseListFilters({ status: "bogus" }).status).toBe("");
   });
 });

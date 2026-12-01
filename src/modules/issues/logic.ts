@@ -1,5 +1,6 @@
 // Pure Issues logic: defaults, access rules, filters, dates, custom attributes and CSV rows.
 // No database access, so it can be unit-tested.
+import { subtreeIds } from "@/modules/locations/logic";
 import { z } from "zod";
 import type { Level, MemberContext } from "@/lib/permissions";
 
@@ -220,6 +221,8 @@ export interface IssueFilters {
   assignee: string;
   createdFrom: string;
   createdTo: string;
+  /** a location: issues there or anywhere inside it */
+  locationId: string;
   /** custom attribute filters: { [attributeId]: value } */
   attrs: Record<string, string>;
 }
@@ -248,12 +251,13 @@ export function parseFilters(params: Params): IssueFilters {
     assignee: parseAssignee(one(params.assignee, 80)) ? one(params.assignee, 80) : "",
     createdFrom: day(params.from),
     createdTo: day(params.to),
+    locationId: one(params.location, 64),
     attrs,
   };
 }
 
 export const activeFilterCount = (f: IssueFilters) =>
-  [f.q, f.typeIds.length, f.statusIds.length, f.createdById, f.assignee, f.createdFrom, f.createdTo].filter(Boolean).length + Object.keys(f.attrs).length;
+  [f.q, f.typeIds.length, f.statusIds.length, f.createdById, f.assignee, f.createdFrom, f.createdTo, f.locationId].filter(Boolean).length + Object.keys(f.attrs).length;
 
 /** Turns filters back into a query string, e.g. for the CSV export link. */
 export function filterQuery(f: IssueFilters): string {
@@ -265,6 +269,7 @@ export function filterQuery(f: IssueFilters): string {
   if (f.assignee) p.set("assignee", f.assignee);
   if (f.createdFrom) p.set("from", f.createdFrom);
   if (f.createdTo) p.set("to", f.createdTo);
+  if (f.locationId) p.set("location", f.locationId);
   for (const [k, v] of Object.entries(f.attrs)) p.set(`a_${k}`, v);
   return p.toString();
 }
@@ -276,7 +281,15 @@ export function filterQuery(f: IssueFilters): string {
 export function buildIssueWhere(
   projectId: string,
   f: IssueFilters,
-  ctx: { statuses: Pick<StatusLite, "id" | "parentId">[]; attributes: Pick<AttributeDef, "id" | "kind">[]; timeZone: string; userId: string; manager: boolean },
+  ctx: {
+    statuses: Pick<StatusLite, "id" | "parentId">[];
+    attributes: Pick<AttributeDef, "id" | "kind">[];
+    timeZone: string;
+    userId: string;
+    manager: boolean;
+    /** the project's location tree, so a place's filter includes the places inside it */
+    locations?: { id: string; parentId: string | null }[];
+  },
 ) {
   const and: Record<string, unknown>[] = [];
   if (!ctx.manager) and.push({ OR: [{ status: { draft: false } }, { createdById: ctx.userId }] });
@@ -300,6 +313,11 @@ export function buildIssueWhere(
     const next = new Date(`${f.createdTo}T00:00:00Z`);
     next.setUTCDate(next.getUTCDate() + 1);
     and.push({ createdAt: { lt: zonedDayStart(next.toISOString().slice(0, 10), ctx.timeZone) } });
+  }
+  if (f.locationId) {
+    const ids = subtreeIds(ctx.locations ?? [], f.locationId);
+    // a location that has since been deleted matches nothing rather than everything
+    and.push({ locationId: { in: ids.length ? ids : [f.locationId] } });
   }
   for (const [id, value] of Object.entries(f.attrs)) {
     const def = ctx.attributes.find((d) => d.id === id);

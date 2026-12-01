@@ -15,6 +15,7 @@ export async function savePreferences(_: ActionState, form: FormData): Promise<A
   const user = await requireUser();
   const parsed = preferencesSchema.safeParse({
     emailNotifications: form.get("emailNotifications") === "on",
+    emailDigest: form.get("emailDigest") === "on",
     whatsappOptIn: form.get("whatsappOptIn") === "on",
     whatsappNumber: typeof form.get("whatsappNumber") === "string" ? (form.get("whatsappNumber") as string) : "",
   });
@@ -26,6 +27,7 @@ export async function savePreferences(_: ActionState, form: FormData): Promise<A
       where: { id: user.id },
       data: {
         emailNotifications: v.emailNotifications,
+        emailDigest: v.emailDigest,
         whatsappNumber: v.whatsappNumber,
         whatsappOptIn: v.whatsappOptIn,
         whatsappOptInAt: v.whatsappOptIn ? (optingIn ? new Date() : user.whatsappOptInAt) : null,
@@ -35,7 +37,7 @@ export async function savePreferences(_: ActionState, form: FormData): Promise<A
       data: {
         actorId: user.id,
         action: "notifications.preferences_changed",
-        details: { email: v.emailNotifications, whatsapp: v.whatsappOptIn, number: v.whatsappNumber ? maskPhone(v.whatsappNumber) : null },
+        details: { email: v.emailNotifications, digest: v.emailDigest, whatsapp: v.whatsappOptIn, number: v.whatsappNumber ? maskPhone(v.whatsappNumber) : null },
       },
     }),
   ]);

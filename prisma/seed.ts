@@ -59,6 +59,17 @@ async function main() {
       { projectId: klv.id, service: "ISSUES", subjectType: "ROLE", subjectId: roles[4].id, level: "CREATOR" },
     ],
   });
+  // a starter location tree: Site › Zone › Villa/Suite › Room
+  const place = (name: string, kind: "SITE" | "ZONE" | "VILLA" | "SUITE" | "ROOM", parentId: string | null = null) =>
+    db.location.create({ data: { projectId: klv.id, name, kind, parentId } });
+  const site = await place("Main Lodge", "SITE");
+  for (const [zone, units] of [["River camp", ["Villa 1", "Villa 2", "Suite 1"]], ["Ridge camp", ["Villa 3", "Villa 4"]]] as const) {
+    const z = await place(zone, "ZONE", site.id);
+    for (const unit of units) {
+      const u = await place(unit, unit.startsWith("Suite") ? "SUITE" : "VILLA", z.id);
+      for (const room of ["Bedroom", "Bathroom", "Deck"]) await place(room, "ROOM", u.id);
+    }
+  }
   console.log("Seeded. Sign in as admin@bushbim.test / bushbim123");
 }
 

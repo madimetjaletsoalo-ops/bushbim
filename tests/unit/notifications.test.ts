@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   assigneeUserIds,
   channelsFor,
+  digestEmail,
+  emailProvider,
+  ignoresPreferences,
+  inviteEmail,
+  isDigestible,
+  MAX_DIGEST_ITEMS,
+  smtpOptions,
+  transmittalEmail,
   incomingMessages,
   isStopMessage,
   maskPhone,
@@ -44,7 +52,7 @@ it("masks the middle of a number", () => {
 describe("preferencesSchema", () => {
   it("normalises the number", () => {
     const r = preferencesSchema.safeParse({ emailNotifications: true, whatsappOptIn: true, whatsappNumber: "082 123 4567" });
-    expect(r.success && r.data).toEqual({ emailNotifications: true, whatsappOptIn: true, whatsappNumber: "+27821234567" });
+    expect(r.success && r.data).toEqual({ emailNotifications: true, emailDigest: false, whatsappOptIn: true, whatsappNumber: "+27821234567" });
   });
   it("needs a number to opt in", () => {
     const r = preferencesSchema.safeParse({ emailNotifications: true, whatsappOptIn: true, whatsappNumber: "" });
@@ -152,5 +160,114 @@ describe("webhook replies", () => {
     expect(isStopMessage(" stop ")).toBe(true);
     expect(isStopMessage("Unsubscribe.")).toBe(true);
     expect(isStopMessage("don't stop")).toBe(false);
+  });
+});
+
+describe("smtpOptions", () => {
+  it("is null without a host", () => {
+    expect(smtpOptions({})).toBeNull();
+    expect(smtpOptions({ SMTP_HOST: "  " })).toBeNull();
+  });
+  it("defaults to 587 with STARTTLS, or 465 when secure", () => {
+    expect(smtpOptions({ SMTP_HOST: "smtp.example.com" })).toEqual({ host: "smtp.example.com", port: 587, secure: false });
+    expect(smtpOptions({ SMTP_HOST: "smtp.example.com", SMTP_SECURE: "true" })).toMatchObject({ port: 465, secure: true });
+    expect(smtpOptions({ SMTP_HOST: "smtp.example.com", SMTP_SECURE: "1", SMTP_PORT: "2465" })).toMatchObject({ port: 2465, secure: true });
+  });
+  it("adds credentials only when a user is given", () => {
+    expect(smtpOptions({ SMTP_HOST: "h", SMTP_USER: "apikey", SMTP_PASS: "s3cret" })?.auth).toEqual({ user: "apikey", pass: "s3cret" });
+    expect(smtpOptions({ SMTP_HOST: "h", SMTP_PASS: "s3cret" })?.auth).toBeUndefined();
+  });
+  it("rejects a port that isn't one", () => {
+    expect(smtpOptions({ SMTP_HOST: "h", SMTP_PORT: "abc" })).toBeNull();
+    expect(smtpOptions({ SMTP_HOST: "h", SMTP_PORT: "70000" })).toBeNull();
+  });
+});
+
+describe("emailProvider", () => {
+  it("needs EMAIL_FROM", () => {
+    expect(emailProvider({ RESEND_API_KEY: "k" })).toBeNull();
+    expect(emailProvider({ SMTP_HOST: "h" })).toBeNull();
+  });
+  it("prefers SMTP over Resend", () => {
+    expect(emailProvider({ EMAIL_FROM: "a@b.co", RESEND_API_KEY: "k" })).toBe("resend");
+    expect(emailProvider({ EMAIL_FROM: "a@b.co", RESEND_API_KEY: "k", SMTP_HOST: "h" })).toBe("smtp");
+    expect(emailProvider({ EMAIL_FROM: "a@b.co" })).toBeNull();
+  });
+});
+
+describe("digest rules", () => {
+  it("never holds invites and tests", () => {
+    expect(isDigestible("issue.assigned")).toBe(true);
+    expect(isDigestible("review.assigned")).toBe(true);
+    expect(isDigestible("invite")).toBe(false);
+    expect(isDigestible("test")).toBe(false);
+    expect(ignoresPreferences("invite")).toBe(true);
+    expect(ignoresPreferences("issue.commented")).toBe(false);
+  });
+  it("accepts the digest preference", () => {
+    const r = preferencesSchema.safeParse({ emailNotifications: true, emailDigest: true, whatsappOptIn: false, whatsappNumber: "" });
+    expect(r.success && r.data.emailDigest).toBe(true);
+    const d = preferencesSchema.safeParse({ emailNotifications: true, whatsappOptIn: false, whatsappNumber: "" });
+    expect(d.success && d.data.emailDigest).toBe(false);
+  });
+});
+
+describe("digestEmail", () => {
+  const at = (h: number) => new Date(Date.UTC(2026, 10, 27, h));
+  const items = [
+    { title: "#3 is now Closed", body: "Ann closed it", link: "/projects/p1/issues/3", projectName: "Kruger Lodge", createdAt: at(12) },
+    { title: "#1 assigned to you", body: "Ann assigned it", link: "/projects/p1/issues/1", projectName: "Kruger Lodge", createdAt: at(8) },
+    { title: "Review #2 needs your decision", body: "Step 1", link: null, projectName: "Zanzibar Villas", createdAt: at(9) },
+  ];
+  it("groups by project, oldest first, with full links", () => {
+    const { subject, text } = digestEmail("Thabo", items, "https://app.bushbim.test");
+    expect(subject).toBe("BushBIM: your daily digest (3 updates)");
+    expect(text).toContain("Hello Thabo,");
+    expect(text.indexOf("Kruger Lodge")).toBeLessThan(text.indexOf("Zanzibar Villas"));
+    expect(text.indexOf("#1 assigned")).toBeLessThan(text.indexOf("#3 is now"));
+    expect(text).toContain("https://app.bushbim.test/projects/p1/issues/1");
+    expect(text).toContain("(27 Nov, 10:00)"); // 08:00 UTC in Johannesburg
+    expect(text).toContain("https://app.bushbim.test/account/notifications");
+  });
+  it("caps the list and counts the rest", () => {
+    const many = Array.from({ length: MAX_DIGEST_ITEMS + 5 }, (_, i) => ({ ...items[0], title: `Item ${i}`, createdAt: new Date(at(0).getTime() + i * 60_000) }));
+    const { subject, text } = digestEmail("A", many, null);
+    expect(subject).toContain(`(${MAX_DIGEST_ITEMS + 5} updates)`);
+    expect(text).toContain("…and 5 more");
+    expect(text).not.toContain(`Item ${MAX_DIGEST_ITEMS}\n`);
+    expect(digestEmail("A", [items[0]], null).subject).toContain("(1 update)");
+  });
+});
+
+describe("inviteEmail", () => {
+  it("names the inviter and the projects and ends with the link", () => {
+    const m = inviteEmail({ inviterName: "Ann Admin", organisation: "Savanna Resorts", projectNames: ["Kruger Lodge", "Zanzibar Villas", "Okavango Camp"], url: "https://x.test/invite/abc" });
+    expect(m.subject).toBe("Ann Admin invited you to Kruger Lodge, Zanzibar Villas and Okavango Camp on BushBIM");
+    expect(m.text).toContain("Ann Admin (Savanna Resorts) invited you");
+    expect(m.text.endsWith("https://x.test/invite/abc")).toBe(true);
+  });
+  it("handles a single project", () => {
+    expect(inviteEmail({ inviterName: "A", organisation: "O", projectNames: ["Kruger Lodge"], url: "" }).subject).toBe("A invited you to Kruger Lodge on BushBIM");
+  });
+});
+
+describe("transmittalEmail", () => {
+  it("lists the files, the link and the expiry", () => {
+    const m = transmittalEmail({
+      label: "T-4",
+      subject: "IFC drawings",
+      message: "Please use these for pricing.",
+      senderName: "Ann",
+      projectName: "Kruger Lodge",
+      files: [{ name: "A-101.pdf", version: 2 }, { name: "A-102.pdf", version: 1 }],
+      url: "https://x.test/t/abc.def",
+      expiresAt: new Date(Date.UTC(2026, 11, 11, 23, 30)),
+    });
+    expect(m.subject).toBe("T-4: IFC drawings (Kruger Lodge)");
+    expect(m.text).toContain("Ann sent you 2 files from Kruger Lodge");
+    expect(m.text).toContain("• A-101.pdf (V2)");
+    expect(m.text).toContain("Please use these for pricing.");
+    expect(m.text).toContain("until 12 December 2026"); // 01:30 on the 12th in Johannesburg
+    expect(m.text).toContain("https://x.test/t/abc.def");
   });
 });

@@ -165,7 +165,7 @@ describe("filters", () => {
   ];
   it("parses the filter panel and round-trips to a query string", () => {
     const f = parseFilters({ q: " leak ", type: ["t1", "t2"], status: "open", createdBy: "u1", assignee: "COMPANY:c1", from: "2026-11-01", to: "bad", a_x1: "Thatching", a_x2: "" });
-    expect(f).toEqual({ q: "leak", typeIds: ["t1", "t2"], statusIds: ["open"], createdById: "u1", assignee: "COMPANY:c1", createdFrom: "2026-11-01", createdTo: "", attrs: { x1: "Thatching" } });
+    expect(f).toEqual({ q: "leak", typeIds: ["t1", "t2"], statusIds: ["open"], createdById: "u1", assignee: "COMPANY:c1", createdFrom: "2026-11-01", createdTo: "", locationId: "", attrs: { x1: "Thatching" } });
     expect(activeFilterCount(f)).toBe(7);
     expect(parseFilters(Object.fromEntries(new URLSearchParams(filterQuery(f))))).toMatchObject({ q: "leak", assignee: "COMPANY:c1", attrs: { x1: "Thatching" } });
     expect(parseFilters({ assignee: "nobody" }).assignee).toBe("");
@@ -193,6 +193,21 @@ describe("filters", () => {
       { attributes: { path: ["x1"], equals: "Thatching" } },
       { attributes: { path: ["x2"], string_contains: "roof" } },
     ]);
+  });
+  it("a location filter includes the places inside it", () => {
+    const locations = [
+      { id: "site", parentId: null },
+      { id: "zone", parentId: "site" },
+      { id: "villa", parentId: "zone" },
+      { id: "other", parentId: null },
+    ];
+    const f = parseFilters({ location: "zone" });
+    expect(activeFilterCount(f)).toBe(1);
+    expect(filterQuery(f)).toBe("location=zone");
+    const where = buildIssueWhere("p1", f, { statuses, attributes: [], timeZone: "UTC", userId: "u1", manager: true, locations });
+    expect(where.AND).toEqual([{ locationId: { in: ["zone", "villa"] } }]);
+    const gone = buildIssueWhere("p1", parseFilters({ location: "deleted" }), { statuses, attributes: [], timeZone: "UTC", userId: "u1", manager: true, locations });
+    expect(gone.AND).toEqual([{ locationId: { in: ["deleted"] } }]);
   });
   it("managers see drafts and unknown attributes are ignored", () => {
     const where = buildIssueWhere("p1", parseFilters({ a_gone: "x" }), { statuses, attributes: [], timeZone: "UTC", userId: "u1", manager: true });

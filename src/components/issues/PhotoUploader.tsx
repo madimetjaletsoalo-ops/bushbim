@@ -34,6 +34,7 @@ export function PhotoUploader({
   issueId,
   checklistItem,
   dailyLogId,
+  locations,
   label: buttonLabel = "Add photos",
 }: {
   projectId: string;
@@ -42,12 +43,16 @@ export function PhotoUploader({
   checklistItem?: { checklistId: string; itemId: string };
   /** add to a daily log instead of an issue */
   dailyLogId?: string;
+  /** project photos only: the places to choose where the photos were taken */
+  locations?: { id: string; path: string }[];
   label?: string;
 }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [caption, setCaption] = useState("");
+  const [locationId, setLocationId] = useState("");
+  const pickLocation = !!locations?.length && !issueId && !checklistItem && !dailyLogId;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const patch = (id: number, p: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...p } : r)));
@@ -79,7 +84,7 @@ export function PhotoUploader({
           ? null
           : issueId
             ? { type: "issue", issueId }
-            : { type: "project" };
+            : { type: "project", ...(pickLocation && locationId ? { locationId } : {}) };
       const keepOffline = async () => {
         if (!target) {
           setError("Daily log photos need a connection. Try again when you're back online.");
@@ -125,7 +130,7 @@ export function PhotoUploader({
             ? await completeChecklistPhotoUpload(projectId, t.token, caption)
             : dailyLogId
               ? await completeDailyLogPhotoUpload(projectId, t.token, caption)
-              : await completePhotoUpload(projectId, t.token, caption);
+              : await completePhotoUpload(projectId, t.token, caption, pickLocation ? locationId || null : null);
           if (saved.ok) patch(row.id, { state: "done", note: `Saved, ${c.width}×${c.height}, ${formatBytes(c.photo.size)}` });
           else patch(row.id, { state: "error", note: saved.error });
         } catch (e) {
@@ -149,6 +154,15 @@ export function PhotoUploader({
         <label className={label} htmlFor={`${fieldId}-caption`}>Caption (optional)</label>
         <input id={`${fieldId}-caption`} className={input} value={caption} maxLength={MAX_CAPTION} onChange={(e) => setCaption(e.target.value)} disabled={busy} />
       </div>
+      {pickLocation && (
+        <div>
+          <label className={label} htmlFor={`${fieldId}-location`}>Location (optional)</label>
+          <select id={`${fieldId}-location`} className={input} value={locationId} onChange={(e) => setLocationId(e.target.value)} disabled={busy}>
+            <option value="">No location</option>
+            {locations!.map((l) => <option key={l.id} value={l.id}>{l.path}</option>)}
+          </select>
+        </div>
+      )}
       <div>
         <label htmlFor={fieldId} className={`inline-flex cursor-pointer items-center gap-2 rounded-md bg-brand px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-brand-dark ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Adding photos…" : buttonLabel}

@@ -167,7 +167,11 @@ export async function finishOfflinePhoto(projectId: string, input: unknown, toke
   const ctx = await getProjectContext(projectId);
   const done = await prior(ctx, change.clientId);
   if (done) return done;
-  const r = change.target.type === "checklist" ? await completeChecklistPhotoUpload(projectId, token, change.caption) : await completePhotoUpload(projectId, token, change.caption);
+  const t = change.target;
+  const r =
+    t.type === "checklist"
+      ? await completeChecklistPhotoUpload(projectId, token, change.caption)
+      : await completePhotoUpload(projectId, token, change.caption, t.type === "project" ? (t.locationId ?? null) : null);
   const result: SyncResult = r.ok ? { status: "applied", resultId: r.id } : { status: "conflict", message: `Photo "${change.name}" wasn't added: ${r.error}` };
   await record(ctx, change, result, change.name);
   return result;

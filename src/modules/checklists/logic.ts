@@ -383,5 +383,7 @@ export function parseListFilters(params: Record<string, string | string[] | unde
     status: (["NOT_STARTED", "IN_PROGRESS", "COMPLETED", "OPEN"].includes(status) ? status : "") as ChecklistStatus | "OPEN" | "",
     mine: one("mine") === "1",
     q: one("q").trim().slice(0, 100),
+    /** a location: checklists there or anywhere inside it */
+    location: one("location").slice(0, 64),
   };
 }

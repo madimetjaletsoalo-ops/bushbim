@@ -18,7 +18,8 @@ export interface ParseResult {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function splitLine(line: string): string[] {
+/** Splits one CSV line into trimmed cells, honouring double quotes ("" is a literal quote). */
+export function splitLine(line: string): string[] {
   const out: string[] = [];
   let cur = "";
   let quoted = false;

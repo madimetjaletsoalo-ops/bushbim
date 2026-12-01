@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/ActionForm";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -6,11 +7,9 @@ import { badge, btnDanger, btnGhost, card, input, label } from "@/components/ui"
 import { db } from "@/lib/db";
 import {
   addAttribute,
-  addLocation,
   addRootCause,
   addType,
   deleteAttribute,
-  deleteLocation,
   deleteRootCause,
   deleteStatus,
   moveStatus,
@@ -20,6 +19,7 @@ import {
   setTypeActive,
 } from "@/modules/issues/actions";
 import { listOptions } from "@/modules/issues/logic";
+import { addLocation, deleteLocation } from "@/modules/locations/actions";
 import { getIssuesContext } from "@/modules/issues/server";
 
 const small = "rounded px-2 py-1 text-xs font-medium text-ink-soft hover:bg-muted hover:text-ink disabled:opacity-40";
@@ -230,7 +230,10 @@ export default async function IssueSettingsPage({ params }: { params: Promise<{ 
 
       <section className={`${card} p-5`} data-testid="location-settings">
         <h3 className="font-semibold">Locations</h3>
-        <p className="mb-3 mt-1 text-sm text-ink-soft">The places issues are raised in, e.g. Site › Zone › Villa › Room.</p>
+        <p className="mb-3 mt-1 text-sm text-ink-soft">
+          The places issues are raised in, e.g. Site › Zone › Villa › Room. Rename, move, set types or import from CSV on the{" "}
+          <Link href={`/projects/${projectId}/locations`} className="font-medium text-brand hover:underline">Locations page</Link>.
+        </p>
         {ctx.locationPaths.length === 0 ? (
           <p className="text-sm text-ink-soft">None yet.</p>
         ) : (

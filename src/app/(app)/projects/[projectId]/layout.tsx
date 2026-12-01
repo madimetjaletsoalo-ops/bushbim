@@ -29,6 +29,7 @@ export default async function ProjectLayout({ children, params }: { children: Re
             {can(member, "CHECKLISTS", "view", grants) && <NavLink href={`${base}/checklists`}>Checklists</NavLink>}
             {can(member, "DAILY_LOGS", "view", grants) && <NavLink href={`${base}/daily-logs`}>Daily Logs</NavLink>}
             {(can(member, "DOCS", "view", grants) || can(member, "ISSUES", "view", grants)) && <NavLink href={`${base}/search`}>Search</NavLink>}
+            {(isAdmin || (["ISSUES", "CHECKLISTS", "DOCS"] as const).some((s) => can(member, s, "view", grants))) && <NavLink href={`${base}/locations`}>Locations</NavLink>}
             {(["DOCS", "ISSUES", "CHECKLISTS", "DAILY_LOGS"] as const).some((s) => can(member, s, "view", grants)) && <NavLink href={`${base}/reports`}>Reports</NavLink>}
             {isAdmin && <NavLink href={`${base}/admin`}>Project Admin</NavLink>}
           </nav>

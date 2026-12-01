@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getStorage, type PresignedPut } from "@/lib/storage";
 import { photoClaims, secretBytes, signToken, verifyToken } from "@/modules/docs/token";
@@ -122,8 +123,8 @@ export async function requestPhotoUploads(projectId: string, issueId: string | n
 
 export type CompletePhotoResult = { ok: true; id: string } | { ok: false; error: string };
 
-/** Step 2: checks the stored files really are JPEGs within the size limits, then records the photo. */
-export async function completePhotoUpload(projectId: string, token: string, caption?: string): Promise<CompletePhotoResult> {
+/** Step 2: checks the stored files really are JPEGs within the size limits, then records the photo. A project photo may name where it was taken. */
+export async function completePhotoUpload(projectId: string, token: string, caption?: string, locationId?: string | null): Promise<CompletePhotoResult> {
   const c = typeof token === "string" ? await verifyToken(token, photoClaims, secretBytes()) : null;
   if (!c || c.pid !== projectId) return { ok: false, error: "Upload link is invalid or has expired. Try again." };
   const ctx = await getIssuesContext(projectId);
@@ -137,22 +138,53 @@ export async function completePhotoUpload(projectId: string, token: string, capt
   const { size, dims } = checked;
   const text = (caption ?? "").trim().slice(0, MAX_CAPTION) || null;
   const issue = target.issue;
+  // photos on an issue are where the issue is; a project photo keeps its own place (a deleted one is dropped)
+  const at = !issue && typeof locationId === "string" && idSchema.safeParse(locationId).success && ctx.locations.some((l) => l.id === locationId) ? locationId : null;
   const photo = await db.$transaction(async (tx) => {
     const p = await tx.photo.create({
-      data: { projectId, issueId: issue?.id ?? null, storageKey: c.key, thumbKey: c.tkey, fileName: c.name, width: dims.width, height: dims.height, size, caption: text, uploadedById: ctx.user.id },
+      data: { projectId, issueId: issue?.id ?? null, locationId: at, storageKey: c.key, thumbKey: c.tkey, fileName: c.name, width: dims.width, height: dims.height, size, caption: text, uploadedById: ctx.user.id },
     });
     await tx.auditEvent.create({
       data: {
         actorId: ctx.user.id,
         projectId,
         action: issue ? "issue.photo_added" : "photo.added",
-        details: { photoId: p.id, name: p.fileName, ...(issue ? { issueId: issue.id, number: issue.number, label: issueLabel(issue.number) } : {}) },
+        details: { photoId: p.id, name: p.fileName, ...(issue ? { issueId: issue.id, number: issue.number, label: issueLabel(issue.number) } : {}), ...(at ? { locationId: at } : {}) },
       },
     });
     return p;
   });
   refresh(projectId, issue?.id);
   return { ok: true, id: photo.id };
+}
+
+/**
+ * Sets (or clears) where a project photo was taken. Photos on issues and checklists follow
+ * their issue or checklist; daily log photos have none. The uploader or a Manager may change it.
+ */
+export async function setPhotoLocation(projectId: string, photoId: string, form: FormData) {
+  const ctx = await getIssuesContext(projectId);
+  const found = await photoAccess(ctx, photoId);
+  if (!found || found.photo.issueId || found.photo.checklistItemId || found.photo.dailyLogId || !canDeletePhoto(found.photo, ctx.user.id, found.manager)) return;
+  const raw = form.get("locationId");
+  const parsed = z.string().max(64).safeParse(typeof raw === "string" ? raw : "");
+  if (!parsed.success) return;
+  const locationId = parsed.data || null;
+  if (locationId && !ctx.locations.some((l) => l.id === locationId)) return;
+  const { photo } = found;
+  if (locationId !== photo.locationId) {
+    await db.$transaction([
+      db.photo.update({ where: { id: photo.id }, data: { locationId } }),
+      db.auditEvent.create({
+        data: { actorId: ctx.user.id, projectId, action: "photo.location_set", details: { photoId: photo.id, name: photo.fileName, from: photo.locationId, to: locationId } },
+      }),
+    ]);
+    refresh(projectId);
+    revalidatePath(`/projects/${projectId}/locations`);
+  }
+  // back to the gallery page it came from, picker closed
+  const back = form.get("back");
+  if (typeof back === "string" && back.length < 600 && new RegExp(`^/projects/${projectId}/(issues|docs)/photos(\\?[^#]*)?$`).test(back)) redirect(back);
 }
 
 export async function deletePhoto(projectId: string, photoId: string) {

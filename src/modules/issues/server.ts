@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getProjectContext } from "@/lib/auth";
 import { can, effectiveLevel } from "@/lib/permissions";
+import { buildTree, flatten, type LocationKind } from "@/modules/locations/logic";
 import { DEFAULT_ROOT_CAUSES, DEFAULT_STATUSES, DEFAULT_TYPES, issueAccess, orderStatuses } from "./logic";
 
 /** Creates the default statuses, types and root causes the first time a project opens Issues. Idempotent. */
@@ -63,17 +64,9 @@ export const getIssuesContext = cache(async (projectId: string) => {
 });
 export type IssuesContext = Awaited<ReturnType<typeof getIssuesContext>>;
 
-/** "Site › Zone A › Villa 3" for every location, sorted by path. */
-export function locationPaths(locations: { id: string; parentId: string | null; name: string }[]) {
-  const byId = new Map(locations.map((l) => [l.id, l]));
-  const path = (id: string) => {
-    const parts: string[] = [];
-    for (let l = byId.get(id), guard = 0; l && guard < 20; l = l.parentId ? byId.get(l.parentId) : undefined, guard++) parts.unshift(l.name);
-    return parts;
-  };
-  return locations
-    .map((l) => ({ id: l.id, path: path(l.id).join(" › "), depth: path(l.id).length - 1 }))
-    .sort((a, b) => a.path.localeCompare(b.path));
+/** "Site › Zone A › Villa 3" for every location, in tree order (natural: Villa 2 before Villa 10). */
+export function locationPaths(locations: { id: string; parentId: string | null; name: string; kind?: LocationKind | null }[]) {
+  return flatten(buildTree(locations)).map((n) => ({ id: n.id, path: n.path, depth: n.depth }));
 }
 
 export const accessFor = (ctx: IssuesContext, issue: { createdById: string | null; assigneeType: "USER" | "ROLE" | "COMPANY" | null; assigneeId: string | null; status: { draft: boolean } }) =>

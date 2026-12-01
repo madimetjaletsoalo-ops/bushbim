@@ -43,8 +43,23 @@ export const canSeeDailyLogPhotos = (ctx: IssuesContext) => can(ctx.member, "DAI
 
 export type GalleryFilter = "all" | "issues" | "project" | "checklists" | "daily-logs";
 
-/** One page of the project gallery, newest first, holding only photos the member may see. */
-export async function galleryPage(ctx: IssuesContext, filter: GalleryFilter, page: number) {
+/**
+ * Photos at any of these places: the photo's own location, or else that of the issue or checklist it is on.
+ * Plain object so it stays testable.
+ */
+export function photosAtWhere(locationIds: string[]): Prisma.PhotoWhereInput {
+  const inIds = { in: locationIds };
+  return {
+    OR: [
+      { locationId: inIds },
+      { locationId: null, issue: { locationId: inIds } },
+      { locationId: null, checklistItem: { checklist: { locationId: inIds } } },
+    ],
+  };
+}
+
+/** One page of the project gallery, newest first, holding only photos the member may see; optionally only those at some places. */
+export async function galleryPage(ctx: IssuesContext, filter: GalleryFilter, page: number, locationIds: string[] | null = null) {
   const issues = visibleIssueWhere(ctx);
   const onIssues: Prisma.PhotoWhereInput | null = issues ? { issueId: { not: null }, issue: issues } : null;
   const project: Prisma.PhotoWhereInput | null = canSeeProjectPhotos(ctx) ? { issueId: null, checklistItemId: null, dailyLogId: null } : null;
@@ -55,11 +70,11 @@ export async function galleryPage(ctx: IssuesContext, filter: GalleryFilter, pag
   const parts = chosen.filter((x): x is Prisma.PhotoWhereInput => !!x);
   if (!parts.length) return { photos: [], more: false };
   const rows = await db.photo.findMany({
-    where: { projectId: ctx.project.id, OR: parts },
+    where: { projectId: ctx.project.id, OR: parts, ...(locationIds ? { AND: [photosAtWhere(locationIds)] } : {}) },
     include: {
       uploadedBy: { select: { name: true } },
-      issue: { select: { id: true, number: true, title: true } },
-      checklistItem: { select: { checklist: { select: { id: true, number: true, title: true } } } },
+      issue: { select: { id: true, number: true, title: true, locationId: true } },
+      checklistItem: { select: { checklist: { select: { id: true, number: true, title: true, locationId: true } } } },
       dailyLog: { select: { date: true } },
     },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],

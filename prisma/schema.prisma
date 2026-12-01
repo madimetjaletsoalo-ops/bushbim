@@ -674,18 +674,31 @@ model TransmittalDownload {
 
 // ---------- Issues ----------
 
-/// A place in the project: Site → Zone → Villa/Suite → Room. Item 16 adds CSV import.
+/// What a place is in the resort hierarchy: Site → Zone → Villa/Suite → Room (Area for anything else).
+enum LocationKind {
+  SITE
+  ZONE
+  VILLA
+  SUITE
+  ROOM
+  AREA
+}
+
+/// A place in the project: Site → Zone → Villa/Suite → Room. Built on the Locations page or imported from CSV.
 model Location {
-  id         String      @id @default(cuid())
+  id         String        @id @default(cuid())
   projectId  String
-  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   parentId   String?
-  parent     Location?   @relation("LocationTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children   Location[]  @relation("LocationTree")
+  parent     Location?     @relation("LocationTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   Location[]    @relation("LocationTree")
   name       String
-  createdAt  DateTime    @default(now())
+  /// null for places made before item 16: shown as the default for their depth
+  kind       LocationKind?
+  createdAt  DateTime      @default(now())
   issues     Issue[]
   checklists Checklist[]
+  photos     Photo[]
 
   @@unique([projectId, parentId, name])
   @@index([projectId])
@@ -877,11 +890,15 @@ model Photo {
   height          Int
   size            Int
   caption         String?
+  /// where a project photo was taken; photos on issues and checklists use theirs unless set
+  locationId      String?
+  location        Location?      @relation(fields: [locationId], references: [id], onDelete: SetNull)
   uploadedById    String?
   uploadedBy      User?          @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
   createdAt       DateTime       @default(now())
 
   @@index([projectId, createdAt])
+  @@index([locationId])
   @@index([issueId])
   @@index([checklistItemId])
   @@index([dailyLogId])

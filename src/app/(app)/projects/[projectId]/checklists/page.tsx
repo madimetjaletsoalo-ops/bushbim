@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { Prisma } from "@prisma/client";
-import { badge, btn, btnGhost, card, input, td, th } from "@/components/ui";
+import { badge, btn, btnGhost, card, input, label, td, th } from "@/components/ui";
 import { db } from "@/lib/db";
 import { STATUS_COLORS, STATUS_LABELS, checklistLabel, parseListFilters, progress } from "@/modules/checklists/logic";
 import { getChecklistsContext } from "@/modules/checklists/server";
+import { locationFilterIds } from "@/modules/locations/server";
 import { isOverdue, dueDay } from "@/modules/issues/logic";
 
 const PAGE = 300;
@@ -29,6 +30,10 @@ export default async function ChecklistsPage({ params, searchParams }: { params:
       ...(ctx.member?.companyId ? [{ assigneeType: "COMPANY" as const, assigneeId: ctx.member.companyId }] : []),
     ];
   }
+  if (f.location) {
+    // the place and everything inside it; a deleted place matches nothing
+    where.locationId = { in: locationFilterIds(ctx.locations, f.location) ?? [f.location] };
+  }
   if (f.q) {
     const n = /^(?:cl-?)?(\d{1,9})$/i.exec(f.q);
     where.AND = [{ OR: [{ title: { contains: f.q, mode: "insensitive" } }, { templateName: { contains: f.q, mode: "insensitive" } }, ...(n ? [{ number: Number(n[1]) }] : [])] }];
@@ -46,7 +51,7 @@ export default async function ChecklistsPage({ params, searchParams }: { params:
   const fmt = new Intl.DateTimeFormat("en-ZA", { dateStyle: "medium", timeZone: "UTC" });
   const href = (p: Partial<typeof f>) => {
     const m = { ...f, ...p };
-    const q = new URLSearchParams({ ...(m.status ? { status: m.status } : {}), ...(m.mine ? { mine: "1" } : {}), ...(m.q ? { q: m.q } : {}) }).toString();
+    const q = new URLSearchParams({ ...(m.status ? { status: m.status } : {}), ...(m.mine ? { mine: "1" } : {}), ...(m.q ? { q: m.q } : {}), ...(m.location ? { location: m.location } : {}) }).toString();
     return q ? `${base}?${q}` : base;
   };
 
@@ -76,10 +81,27 @@ export default async function ChecklistsPage({ params, searchParams }: { params:
         <form key={f.q} className="flex w-full gap-2 sm:max-w-xs" role="search" action={base}>
           {f.status && <input type="hidden" name="status" value={f.status} />}
           {f.mine && <input type="hidden" name="mine" value="1" />}
+          {f.location && <input type="hidden" name="location" value={f.location} />}
           <input className={input} type="search" name="q" defaultValue={f.q} aria-label="Search checklists" placeholder="Title, template or CL-ID" />
           <button className={btnGhost} type="submit">Search</button>
         </form>
       </div>
+
+      {ctx.locationPaths.length > 0 && (
+        <form key={`l-${f.location}`} className="flex w-full flex-wrap items-end gap-2 sm:max-w-md" action={base} data-testid="checklist-location-filter">
+          {f.status && <input type="hidden" name="status" value={f.status} />}
+          {f.mine && <input type="hidden" name="mine" value="1" />}
+          {f.q && <input type="hidden" name="q" value={f.q} />}
+          <div className="min-w-0 flex-1">
+            <label className={label} htmlFor="cl-location">Location</label>
+            <select className={input} id="cl-location" name="location" defaultValue={f.location}>
+              <option value="">Anywhere</option>
+              {ctx.locationPaths.map((l) => <option key={l.id} value={l.id}>{l.path}</option>)}
+            </select>
+          </div>
+          <button className={btnGhost} type="submit">Show</button>
+        </form>
+      )}
 
       <p className="text-sm text-ink-soft" data-testid="checklist-count">
         {total === 1 ? "1 checklist" : `${total} checklists`}
@@ -88,7 +110,7 @@ export default async function ChecklistsPage({ params, searchParams }: { params:
 
       {checklists.length === 0 ? (
         <div className={`${card} p-8 text-center text-sm text-ink-soft`}>
-          {f.status || f.mine || f.q ? "No checklists match." : "No checklists yet. Start one from a template: snag lists, inspections, commissioning."}
+          {f.status || f.mine || f.q || f.location ? "No checklists match." : "No checklists yet. Start one from a template: snag lists, inspections, commissioning."}
         </div>
       ) : (
         <div className={`${card} overflow-x-auto`}>
@@ -117,6 +139,7 @@ export default async function ChecklistsPage({ params, searchParams }: { params:
                       <p className="text-xs text-ink-soft">{c.templateName}</p>
                       <Link href={`${base}/${c.id}`} className="font-medium break-words hover:underline">{c.title}</Link>
                       <p className="mt-1 text-xs text-ink-soft md:hidden">{assignee}</p>
+                      {c.locationId && <p className="mt-0.5 text-xs text-ink-soft lg:hidden">{locPath.get(c.locationId)}</p>}
                     </td>
                     <td className={`${td} min-w-32`}>
                       <span className={`${badge} whitespace-nowrap`} style={{ background: `${STATUS_COLORS[c.status]}22`, boxShadow: `inset 0 0 0 1px ${STATUS_COLORS[c.status]}` }} data-testid="checklist-status">

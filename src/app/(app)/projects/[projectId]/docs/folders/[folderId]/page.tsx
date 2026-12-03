@@ -10,6 +10,9 @@ import { btnDanger, btnGhost, card, input, td, th } from "@/components/ui";
 import { db } from "@/lib/db";
 import { can } from "@/lib/permissions";
 import { FolderPermissions } from "@/components/docs/FolderPermissions";
+import { HeldDecisionTable, HeldList } from "@/components/docs/HeldUploads";
+import { HoldingSettings } from "@/components/docs/HoldingSettings";
+import { loadHeldRows } from "@/modules/docs/holding-queries";
 import { getDocsContext } from "@/modules/docs/access";
 import { createFolder, deleteFolder, renameFolder } from "@/modules/docs/actions";
 import { FOLDER_LEVEL_LABELS, levelAtLeast } from "@/modules/docs/folder-permissions";
@@ -41,6 +44,10 @@ export default async function FolderPage({ params, searchParams }: { params: Pro
     where: { folderId },
     include: { versions: { orderBy: { number: "desc" }, include: { uploadedBy: { select: { name: true } } } } },
   });
+
+  // holding area: what's waiting here (all of it for document controllers, else only your own)
+  const holding = docsCtx.holdingOn(folderId);
+  const held = await loadHeldRows(docsCtx, { folderId, status: "PENDING" });
 
   const view = sp.view === "grid" ? "grid" : "list";
   const { sort, dir } = parseSort(sp.sort, sp.dir);
@@ -99,7 +106,7 @@ export default async function FolderPage({ params, searchParams }: { params: Pro
                 Send transmittal
               </Link>
             )}
-            {canUpload && <Uploader projectId={projectId} folderId={folderId} />}
+            {canUpload && <Uploader projectId={projectId} folderId={folderId} held={holding.on && !canManage} />}
           </div>
         </div>
       </div>
@@ -138,6 +145,24 @@ export default async function FolderPage({ params, searchParams }: { params: Pro
       )}
 
       {canManage && <FolderPermissions projectId={projectId} folderId={folderId} />}
+      {canManage && <HoldingSettings projectId={projectId} folderId={folderId} />}
+
+      {holding.on && canUpload && !canManage && (
+        <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="holding-banner">
+          This folder has a holding area: your uploads wait for a document controller to approve them before they&apos;re published.
+        </p>
+      )}
+      {held.length > 0 && (
+        <section className="space-y-2" aria-labelledby="held-heading">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 id="held-heading" className="text-sm font-semibold">
+              {canManage ? "Waiting for approval" : "Your uploads waiting for approval"} ({held.length})
+            </h3>
+            <Link href={`/projects/${projectId}/docs/holding`} className="text-xs font-medium text-brand hover:underline">Holding area</Link>
+          </div>
+          {canManage ? <HeldDecisionTable projectId={projectId} rows={held} testId="folder-held-queue" /> : <HeldList projectId={projectId} rows={held} testId="folder-my-held" />}
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <div className="flex items-center gap-1" role="group" aria-label="Sort by">

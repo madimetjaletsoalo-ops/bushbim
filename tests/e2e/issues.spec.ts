@@ -118,8 +118,10 @@ test("issues: custom statuses, configuration, create, Creator rules, assignee st
   await expect(page.getByRole("heading", { name: /#2 Loose balustrade/ })).toBeVisible();
 
   // Sipho (Creator) can't see the draft, raises #3 and edits only his own
-  await sipho.getByRole("link", { name: /Sabi Sand Villas/ }).click();
-  await sipho.getByRole("link", { name: "Issues", exact: true }).click();
+  // straight to the project's Issues: opening the project redirects on to Document Control,
+  // and that redirect can land after a quick click on Issues
+  const siphoProject = await sipho.getByRole("link", { name: /Sabi Sand Villas/ }).getAttribute("href");
+  await sipho.goto(`${siphoProject}/issues`);
   await expect(sipho.getByTestId("issue-row")).toHaveCount(1);
   await sipho.getByRole("link", { name: "New issue" }).first().click();
   const sForm = sipho.getByTestId("issue-form");
@@ -140,8 +142,8 @@ test("issues: custom statuses, configuration, create, Creator rules, assignee st
   await expect(sipho.getByTestId("comment")).toContainText("Basin supplier contacted.");
 
   // Thandi (Viewer, the assignee) moves #1 to the sub-status with a comment, but can't edit or create
-  await thandi.getByRole("link", { name: /Sabi Sand Villas/ }).click();
-  await thandi.getByRole("link", { name: "Issues", exact: true }).click();
+  // straight to the module: opening the project redirects on to Document Control, which can land after a quick click
+  await thandi.goto(`${await thandi.getByRole("link", { name: /Sabi Sand Villas/ }).getAttribute("href")}/issues`);
   await expect(thandi.getByRole("link", { name: "New issue" })).toHaveCount(0);
   await thandi.getByTestId("issue-row").filter({ hasText: "Cracked basin" }).getByRole("link").click();
   await expect(thandi.getByTestId("issue-readonly")).toContainText("Thatching");

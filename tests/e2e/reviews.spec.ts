@@ -20,8 +20,9 @@ async function drag(page: Page, layer: Locator, from: [number, number], to: [num
 
 /** Adds a member (Document Control + Issues, Viewer by default) and returns a signed-in page for them. */
 async function inviteAndJoin(admin: Page, browser: Browser, email: string, name: string) {
-  await admin.getByRole("link", { name: "Project Admin" }).click();
-  await admin.getByRole("link", { name: "Members" }).click();
+  // straight to Members: "Project Admin" redirects there, and a late redirect would replace the refreshed table
+  const adminHref = await admin.getByRole("link", { name: "Project Admin" }).getAttribute("href");
+  await admin.goto(`${adminHref}/members`);
   const add = admin.getByTestId("add-member-form");
   await add.getByLabel("Email").fill(email);
   await add.getByLabel("Name").fill(name);
@@ -121,8 +122,8 @@ test("workflows, auto-start on upload, two-step review with comments and markups
   await expect(page.getByTestId("decision-form")).toHaveCount(0);
 
   // the architect: sees both reviews awaiting them
-  await architect.getByRole("link", { name: /Delta Tented Camp/ }).click();
-  await architect.getByRole("link", { name: "Reviews" }).first().click();
+  // straight to the module: opening the project redirects on to Document Control, which can land after a quick click
+  await architect.goto(`${await architect.getByRole("link", { name: /Delta Tented Camp/ }).getAttribute("href")}/reviews`);
   await expect(architect.getByTestId("awaiting-me")).toHaveCount(2);
   // can't open workflow admin
   const wfUrl = page.url().replace(/reviews.*$/, "reviews/workflows");
@@ -160,8 +161,8 @@ test("workflows, auto-start on upload, two-step review with comments and markups
   await expect(architect.getByTestId("review-status")).toContainText("Step 2 of 2");
 
   // a member who isn't a reviewer can see the review (they can view the folder) but can't decide
-  await outsider.getByRole("link", { name: /Delta Tented Camp/ }).click();
-  await outsider.getByRole("link", { name: "Reviews" }).first().click();
+  // straight to the module: opening the project redirects on to Document Control, which can land after a quick click
+  await outsider.goto(`${await outsider.getByRole("link", { name: /Delta Tented Camp/ }).getAttribute("href")}/reviews`);
   await expect(outsider.getByTestId("awaiting-me")).toHaveCount(0);
   await outsider.getByTestId("review-row").filter({ hasText: "Main lodge plan.pdf V1" }).getByRole("link").first().click();
   await expect(outsider.getByTestId("decision-form")).toHaveCount(0);

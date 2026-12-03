@@ -81,6 +81,8 @@ model User {
   inviteSentAt         DateTime?
   notifications        Notification[]
   offlineChanges       OfflineChange[]
+  heldUploads          HeldUpload[]           @relation("HeldUploadUploader")
+  heldUploadDecisions  HeldUpload[]           @relation("HeldUploadDecider")
 }
 
 /// A trade / organisation working on projects (GC, architect, MEP sub, ...).
@@ -166,6 +168,7 @@ model Project {
   documentTexts      DocumentText[]
   notifications      Notification[]
   offlineChanges     OfflineChange[]
+  heldUploads        HeldUpload[]
 
   @@unique([accountId, name])
   @@index([accountId, isTemplate])
@@ -282,6 +285,10 @@ model Folder {
   permissions        FolderPermission[]
   autoStartWorkflows ReviewWorkflow[]   @relation("WorkflowAutoStart")
   approvedWorkflows  ReviewWorkflow[]   @relation("WorkflowApproved")
+  /// Holding area: true holds uploads for a document controller's approval, false publishes
+  /// them straight away, null follows the parent folder (off at the top).
+  holdUploads        Boolean?
+  heldUploads        HeldUpload[]
 
   @@unique([projectId, root])
   @@unique([parentId, name])
@@ -331,6 +338,7 @@ model DocumentVersion {
   transmittalDocuments TransmittalDocument[]
   issuePins            IssuePin[]
   text                 DocumentText?
+  heldUpload           HeldUpload?
 
   @@unique([documentId, number])
 }
@@ -1311,4 +1319,41 @@ model OfflineChange {
   updatedAt DateTime            @updatedAt
 
   @@index([projectId, userId, createdAt])
+}
+
+enum HeldUploadStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+/// An upload to a folder with a holding area. The file is stored but is not a document
+/// (no version, sheets, search or reviews) until a document controller approves it.
+model HeldUpload {
+  id           String           @id @default(cuid())
+  projectId    String
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folderId     String
+  folder       Folder           @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  storageKey   String           @unique
+  fileName     String
+  size         Int
+  contentType  String
+  uploadedById String?
+  uploadedBy   User?            @relation("HeldUploadUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now())
+  status       HeldUploadStatus @default(PENDING)
+  decidedById  String?
+  decidedBy    User?            @relation("HeldUploadDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt    DateTime?
+  /// reason for a rejection, or a note with an approval
+  note         String?
+  /// the document version created when it was approved
+  versionId    String?          @unique
+  version      DocumentVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+  @@index([folderId, status])
+  @@index([uploadedById, status])
 }

@@ -146,7 +146,10 @@ test("issue pins on sheets with status colours, compressed photos and the projec
   await page.getByRole("link", { name: "Project photos" }).click();
   await expect(grid).toHaveCount(1);
   await expect(grid.first()).toContainText("Project photo");
+  await page.waitForLoadState("networkidle");
   await page.getByRole("link", { name: "Document Control" }).click();
+  // Issues has a Photos link too: wait until Document Control has opened
+  await expect(page).toHaveURL(/\/docs\/folders\//);
   await page.getByRole("link", { name: "Photos", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Photos", exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/docs\/photos$/);

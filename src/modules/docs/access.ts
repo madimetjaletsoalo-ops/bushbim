@@ -2,18 +2,22 @@ import "server-only";
 import { cache } from "react";
 import { db } from "@/lib/db";
 import { getProjectContext } from "@/lib/auth";
+import { holdingFor } from "./holding";
 import { buildIndex, folderLevel, levelAtLeast, visibleFolders, type FolderGrant, type FolderLevel } from "./folder-permissions";
 
 /** Project context plus every folder and folder grant, loaded once per request. */
 export const getDocsContext = cache(async (projectId: string) => {
   const ctx = await getProjectContext(projectId);
   const [folders, grants] = await Promise.all([
-    db.folder.findMany({ where: { projectId }, select: { id: true, parentId: true, name: true, root: true } }),
+    db.folder.findMany({ where: { projectId }, select: { id: true, parentId: true, name: true, root: true, holdUploads: true } }),
     db.folderPermission.findMany({ where: { folder: { projectId } } }),
   ]);
   const index = buildIndex(folders, grants as FolderGrant[]);
   const levelOn = (folderId: string) => folderLevel(ctx.member, ctx.grants, index, folderId);
-  return { ...ctx, folders, index, levelOn, visible: () => visibleFolders(ctx.member, ctx.grants, index) };
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  /** Whether the folder's holding area is on, and where that is set (see holding.ts). */
+  const holdingOn = (folderId: string) => holdingFor(byId, folderId);
+  return { ...ctx, folders, index, levelOn, holdingOn, visible: () => visibleFolders(ctx.member, ctx.grants, index) };
 });
 
 /**

@@ -6,7 +6,18 @@ import type { TreeNode } from "@/modules/docs/logic";
 import { FolderTree } from "./FolderTree";
 
 /** Folders / Sets toggle above the left panel; Sets lists the project's sheet sets. */
-export function DocsSidebar({ projectId, tree, sets }: { projectId: string; tree: TreeNode[]; sets: { id: string; name: string; count: number }[] }) {
+export function DocsSidebar({
+  projectId,
+  tree,
+  sets,
+  holding = null,
+}: {
+  projectId: string;
+  tree: TreeNode[];
+  sets: { id: string; name: string; count: number }[];
+  /** shown when the project uses holding areas; `waiting` counts files to decide plus your own waiting */
+  holding?: { waiting: number } | null;
+}) {
   const pathname = usePathname();
   const base = `/projects/${projectId}/docs`;
   const inSets = pathname.startsWith(`${base}/sets`) || pathname.startsWith(`${base}/sheets`);
@@ -55,6 +66,17 @@ export function DocsSidebar({ projectId, tree, sets }: { projectId: string; tree
       >
         Photos
       </Link>
+      {holding && (
+        <Link
+          href={`${base}/holding`}
+          aria-current={pathname.startsWith(`${base}/holding`) ? "page" : undefined}
+          className={`flex justify-between gap-2 rounded px-2 py-1.5 text-sm ${pathname.startsWith(`${base}/holding`) ? "bg-brand/10 font-medium text-brand" : "hover:bg-muted"}`}
+          data-testid="holding-link"
+        >
+          <span>Holding area</span>
+          {holding.waiting > 0 && <span className="rounded-full bg-amber-100 px-2 text-xs font-medium text-amber-900">{holding.waiting}</span>}
+        </Link>
+      )}
     </div>
   );
 }

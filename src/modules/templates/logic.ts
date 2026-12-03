@@ -5,7 +5,7 @@ export const TEMPLATE_PARTS = ["folders", "permissions", "issues", "checklists",
 export type TemplatePart = (typeof TEMPLATE_PARTS)[number];
 
 export const TEMPLATE_PART_LABELS: Record<TemplatePart, string> = {
-  folders: "Folders and folder permissions",
+  folders: "Folders, folder permissions and holding areas",
   permissions: "Service permissions for roles and companies",
   issues: "Issue types, statuses, root causes and custom attributes",
   checklists: "Checklist templates",

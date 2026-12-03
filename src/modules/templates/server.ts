@@ -88,12 +88,14 @@ export async function copyProjectSetup(
     if (!f.root) continue;
     const t = targetRoots.find((r) => r.root === f.root);
     if (t) folderMap.set(f.id, t.id);
+    // a holding area set on a top-level folder carries over too
+    if (t && f.holdUploads !== null) await tx.folder.update({ where: { id: t.id }, data: { holdUploads: f.holdUploads } });
   }
   for (const f of parentsFirst(sourceFolders)) {
     if (f.root) continue;
     const parentId = f.parentId ? folderMap.get(f.parentId) : undefined;
     if (!parentId) continue; // orphan: its parent wasn't copied
-    const created = await tx.folder.create({ data: { projectId: targetId, parentId, name: f.name, createdById: actorId } });
+    const created = await tx.folder.create({ data: { projectId: targetId, parentId, name: f.name, createdById: actorId, holdUploads: f.holdUploads } });
     folderMap.set(f.id, created.id);
     result.folders++;
   }

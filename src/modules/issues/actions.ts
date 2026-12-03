@@ -340,35 +340,3 @@ export async function deleteAttribute(projectId: string, id: string) {
   await audit(ctx, "issue_attribute.deleted", { attributeId: id, name: a.name });
   refresh(projectId);
 }
-
-export async function addLocation(projectId: string, _: ActionState, form: FormData): Promise<ActionState> {
-  const ctx = await manager(projectId);
-  if (!ctx) return fail(NOT_MANAGER);
-  const name = nameSchema.safeParse(str(form, "name"));
-  if (!name.success) return fail(name.error.issues[0]!.message);
-  const parentId = str(form, "parentId") || null;
-  if (parentId && !ctx.locations.some((l) => l.id === parentId)) return fail("Choose a parent from the list.");
-  if (ctx.locationPaths.find((l) => l.id === parentId)?.depth === 5) return fail("Locations go up to six levels deep.");
-  // Postgres treats NULL parents as distinct, so check top-level duplicates here
-  if (ctx.locations.some((l) => l.parentId === parentId && l.name.toLowerCase() === name.data.toLowerCase())) return fail(`"${name.data}" is already there.`);
-  if (ctx.locations.length >= 2000) return fail("A project can have up to 2000 locations.");
-  try {
-    const l = await db.location.create({ data: { projectId, parentId, name: name.data } });
-    await audit(ctx, "location.created", { locationId: l.id, name: l.name, parentId });
-  } catch (e) {
-    if (unique(e)) return fail(`"${name.data}" is already there.`);
-    throw e;
-  }
-  refresh(projectId);
-  return ok(`Added ${name.data}.`);
-}
-
-/** Deletes a location and the places inside it; issues there lose their location. */
-export async function deleteLocation(projectId: string, id: string) {
-  const ctx = await manager(projectId);
-  const l = ctx?.locations.find((x) => x.id === id);
-  if (!ctx || !l) return;
-  await db.location.delete({ where: { id } });
-  await audit(ctx, "location.deleted", { locationId: id, name: l.name });
-  refresh(projectId);
-}

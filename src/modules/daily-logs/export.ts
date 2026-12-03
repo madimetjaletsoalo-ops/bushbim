@@ -5,6 +5,8 @@ import { printable, wrap } from "@/modules/reviews/export";
 // visitors, the log's checklist items, notes and photo thumbnails.
 
 export interface DailyLogReport {
+  /** small line above the title; "BushBIM daily log" by default */
+  kicker?: string;
   title: string;
   lines: [string, string][];
   sections: { title: string; table?: { head: string[]; widths: number[]; rows: string[][]; foot?: string[] }; text?: string[] }[];
@@ -87,7 +89,7 @@ export async function buildDailyLogPdf(r: DailyLogReport): Promise<Uint8Array> {
   doc.setProducer("BushBIM");
   const w = new Writer(doc, await doc.embedFont(StandardFonts.Helvetica), await doc.embedFont(StandardFonts.HelveticaBold));
 
-  w.text("BushBIM daily log", { size: 9, color: [0.4, 0.4, 0.4] });
+  w.text(r.kicker ?? "BushBIM daily log", { size: 9, color: [0.4, 0.4, 0.4] });
   w.text(r.title, { size: 16, bold: true, gap: 8 });
   for (const [k, v] of r.lines) {
     const before = w.y;

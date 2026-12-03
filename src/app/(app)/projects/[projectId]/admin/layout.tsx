@@ -12,6 +12,7 @@ export default async function AdminLayout({ children, params }: { children: Reac
         <NavLink variant="side" href={`${base}/companies`}>Companies</NavLink>
         <NavLink variant="side" href={`${base}/roles`}>Roles</NavLink>
         <NavLink variant="side" href={`${base}/services`}>Services</NavLink>
+        <NavLink variant="side" href={`${base}/template`}>Template</NavLink>
         <NavLink variant="side" href={`${base}/activity`}>Activity</NavLink>
       </nav>
       <div className="min-w-0 flex-1">{children}</div>

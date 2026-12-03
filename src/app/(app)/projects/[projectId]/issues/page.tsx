@@ -18,6 +18,7 @@ export default async function IssuesPage({ params, searchParams }: { params: Pro
     timeZone: ctx.project.timezone,
     userId: ctx.user.id,
     manager: ctx.canManage,
+    locations: ctx.locations,
   }) as Prisma.IssueWhereInput;
   const [issues, total] = await Promise.all([
     db.issue.findMany({
@@ -95,6 +96,14 @@ export default async function IssuesPage({ params, searchParams }: { params: Pro
                 <AssigneeOptions ctx={ctx} />
               </select>
             </div>
+            <div>
+              <label className={label} htmlFor="f-location">Location</label>
+              <select className={input} id="f-location" name="location" defaultValue={f.locationId}>
+                <option value="">Anywhere</option>
+                {ctx.locationPaths.map((l) => <option key={l.id} value={l.id}>{l.path}</option>)}
+              </select>
+              <p className="mt-1 text-xs text-ink-soft">Includes the places inside it.</p>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className={label} htmlFor="f-from">Created from</label>
@@ -165,6 +174,7 @@ export default async function IssuesPage({ params, searchParams }: { params: Pro
                         </p>
                       )}
                       <Link href={`${base}/${i.id}`} className="font-medium break-words hover:underline">{i.title}</Link>
+                      {i.locationId && <p className="mt-0.5 text-xs text-ink-soft lg:hidden">{locPath.get(i.locationId)}</p>}
                       <p className="mt-1 text-xs text-ink-soft sm:hidden">
                         {i.dueDate && <span className={overdue ? "text-red-700" : ""}>Due {fmt.format(i.dueDate)}</span>}
                         {assignee && <span>{i.dueDate ? " · " : ""}{assignee}</span>}

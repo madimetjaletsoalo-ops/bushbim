@@ -23,7 +23,7 @@ function put(ticket: UploadTicket, file: File, onProgress: (loaded: number) => v
 }
 
 /** Multi-file uploader: presigned PUT per file with a progress bar each. */
-export function Uploader({ projectId, folderId }: { projectId: string; folderId: string }) {
+export function Uploader({ projectId, folderId, held = false }: { projectId: string; folderId: string; held?: boolean }) {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
@@ -60,7 +60,7 @@ export function Uploader({ projectId, folderId }: { projectId: string; folderId:
           try {
             await put(res.tickets[i], files[i], (loaded) => patch(row.id, { loaded }));
             const done = await completeUpload(projectId, res.tickets[i].token);
-            if (done.ok) patch(row.id, { state: "done", loaded: row.size, note: `Saved as V${done.version}` });
+            if (done.ok) patch(row.id, { state: "done", loaded: row.size, note: done.held ? "Waiting for approval" : `Saved as V${done.version}` });
             else patch(row.id, { state: "error", note: done.error });
           } catch (e) {
             patch(row.id, { state: "error", note: (e as Error).message });
@@ -92,7 +92,7 @@ export function Uploader({ projectId, folderId }: { projectId: string; folderId:
       className={dragging ? "rounded-md ring-2 ring-brand" : undefined}
     >
       <label className={`${btn} cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
-        {busy ? "Uploading…" : "Upload files"}
+        {busy ? "Uploading…" : held ? "Upload for approval" : "Upload files"}
         <input
           ref={inputRef}
           type="file"

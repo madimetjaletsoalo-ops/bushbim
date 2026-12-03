@@ -37,7 +37,8 @@ export const photoTargetSchema = z.discriminatedUnion("type", [
   /** an issue that was itself created offline: its server id is looked up when it has synced */
   z.object({ type: z.literal("offline-issue"), issueClientId: clientId }),
   z.object({ type: z.literal("checklist"), checklistId: id, itemId: id }),
-  z.object({ type: z.literal("project") }),
+  /** a project photo, optionally at a location chosen when it was taken */
+  z.object({ type: z.literal("project"), locationId: id.optional() }),
 ]);
 export type PhotoTarget = z.infer<typeof photoTargetSchema>;
 

@@ -2,7 +2,10 @@ import "server-only";
 import { db } from "@/lib/db";
 import { can, type Grant, type MemberContext } from "@/lib/permissions";
 import { secretBytes } from "@/modules/docs/token";
-import { linkState, linkToken, verifyLinkToken } from "./logic";
+import { transmittalEmail } from "@/modules/notifications/logic";
+import { sendMail } from "@/modules/notifications/mailer";
+import { appOrigin, later } from "@/modules/notifications/server";
+import { linkState, linkToken, transmittalLabel, verifyLinkToken } from "./logic";
 
 // Access rules:
 // - send: Document Control Creator, with View + Download on every file's folder
@@ -51,7 +54,7 @@ export async function createTransmittal(input: {
             senderId: input.senderId,
             expiresAt: input.expiresAt,
             documents: { create: input.versions.map((v) => ({ versionId: v.id, fileName: v.fileName, versionNumber: v.number, size: v.size })) },
-            recipients: { create: input.recipients },
+            recipients: { create: input.recipients.map((r) => ({ ...r, emailStatus: "QUEUED" as const })) },
           },
         });
         await tx.auditEvent.create({
@@ -76,6 +79,45 @@ export async function createTransmittal(input: {
       if (!unique || attempt >= 2) throw e;
     }
   }
+}
+
+/**
+ * Emails each recipient (all of them, or the ones given) their own download link, after the
+ * response. The outcome is kept on the recipient row and shown on the transmittal page.
+ */
+export async function emailTransmittal(transmittalId: string, recipientIds?: string[]) {
+  const origin = await appOrigin();
+  later(async () => {
+    const t = await db.transmittal.findUnique({
+      where: { id: transmittalId },
+      include: {
+        project: { select: { name: true, timezone: true } },
+        sender: { select: { name: true } },
+        documents: { select: { fileName: true, versionNumber: true } },
+        recipients: { where: { emailStatus: "QUEUED", ...(recipientIds ? { id: { in: recipientIds } } : {}) } },
+      },
+    });
+    if (!t || t.revokedAt) return;
+    const files = t.documents.map((d) => ({ name: d.fileName, version: d.versionNumber }));
+    for (const r of t.recipients) {
+      const mail = transmittalEmail({
+        label: transmittalLabel(t.number),
+        subject: t.subject,
+        message: t.message,
+        senderName: t.sender?.name ?? "A project member",
+        projectName: t.project.name,
+        files,
+        url: `${origin}${linkPath(r.id)}`,
+        expiresAt: t.expiresAt,
+        timeZone: t.project.timezone,
+      });
+      const res = origin ? await sendMail(r.email, mail.subject, mail.text) : ({ ok: false, error: "Set APP_URL so emails can carry the link.", skipped: true } as const);
+      await db.transmittalRecipient.update({
+        where: { id: r.id },
+        data: res.ok ? { emailStatus: "SENT", emailError: null, emailedAt: new Date() } : { emailStatus: res.skipped ? "SKIPPED" : "FAILED", emailError: res.error },
+      });
+    }
+  });
 }
 
 /**

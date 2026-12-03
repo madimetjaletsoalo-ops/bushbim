@@ -133,8 +133,8 @@ test("checklists: starter templates, template builder, assign, answer every kind
   await expect(page.getByTestId("complete-form").getByRole("alert")).toContainText("Answer the required items first (6 left)");
 
   // Sipho (Checklists Viewer, assignee) finds it under "Assigned to me" and fills it in
-  await sipho.getByRole("link", { name: /Timbavati Boma/ }).click();
-  await sipho.getByRole("navigation", { name: "Modules" }).getByRole("link", { name: "Checklists" }).click();
+  // straight to the module: opening the project redirects on to Document Control, which can land after a quick click
+  await sipho.goto(`${await sipho.getByRole("link", { name: /Timbavati Boma/ }).getAttribute("href")}/checklists`);
   await expect(sipho.getByRole("navigation", { name: "Checklists" }).getByRole("link", { name: "Templates" })).toHaveCount(0);
   await sipho.getByRole("link", { name: "Assigned to me" }).click();
   await expect(sipho.getByTestId("checklist-row")).toHaveCount(1);

@@ -22,6 +22,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ projectI
     timeZone: ctx.project.timezone,
     userId: ctx.user.id,
     manager: ctx.canManage,
+    locations: ctx.locations,
   }) as Prisma.IssueWhereInput;
   const issues = await db.issue.findMany({
     where,

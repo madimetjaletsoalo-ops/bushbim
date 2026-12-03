@@ -8,9 +8,13 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { createSession, destroySession } from "@/lib/session";
 import { requireAccountAdmin, requireProjectAdmin } from "@/lib/auth";
+
+const actorOf = (user: { id: string; name: string; account: { name: string } }) => ({ id: user.id, name: user.name, organisation: user.account.name });
 import { LEVELS, SERVICES } from "@/lib/permissions";
 import { parseInviteCsv } from "@/lib/csv";
 import { ensureRootFolders } from "@/modules/docs/roots";
+import { copyProjectSetup } from "@/modules/templates/server";
+import { announceMembership, sendInvite } from "@/modules/notifications/invites";
 import { upsertMember } from "./members";
 import type { ActionState } from "./types";
 
@@ -128,6 +132,9 @@ const projectSchema = z.object({
   timezone: z.string().trim().max(60).default("Africa/Johannesburg"),
   startDate: z.string().optional(),
   endDate: z.string().optional(),
+  /// item 15: copy the setup of this template project ("" = blank project)
+  templateId: z.string().max(64).optional(),
+  withMembers: z.literal("on").optional(),
 });
 
 export async function createProject(_: ActionState, form: FormData): Promise<ActionState> {
@@ -137,7 +144,12 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
   const d = parsed.data;
   if (await db.project.findFirst({ where: { accountId: user.accountId, name: d.name } }))
     return fail("A project with this name already exists.");
-  const project = await db.$transaction(async (tx) => {
+  const template = d.templateId
+    ? await db.project.findFirst({ where: { id: d.templateId, accountId: user.accountId, isTemplate: true }, select: { id: true, name: true } })
+    : null;
+  if (d.templateId && !template) return fail("That template is no longer available. Pick another one.");
+  const withMembers = !!template && d.withMembers === "on";
+  const { project, copied } = await db.$transaction(async (tx) => {
     const p = await tx.project.create({
       data: {
         accountId: user.accountId,
@@ -150,6 +162,7 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
         timezone: d.timezone,
         startDate: d.startDate ? new Date(d.startDate) : null,
         endDate: d.endDate ? new Date(d.endDate) : null,
+        templateId: template?.id ?? null,
       },
     });
     // creator becomes project admin with every service
@@ -157,9 +170,16 @@ export async function createProject(_: ActionState, form: FormData): Promise<Act
       data: { projectId: p.id, userId: user.id, accessLevel: "PROJECT_ADMIN", status: "ACTIVE", services: [...SERVICES] },
     });
     await ensureRootFolders(tx, p.id, user.id);
+    const copied = template ? await copyProjectSetup(tx, { sourceId: template.id, targetId: p.id, actorId: user.id, withMembers }) : null;
     await audit(tx, user.id, p.id, "project.created", { name: p.name });
-    return p;
-  });
+    if (template && copied) {
+      const { memberUserIds, ...counts } = copied;
+      await audit(tx, user.id, p.id, "project.created_from_template", { template: template.name, templateId: template.id, members: memberUserIds.length, ...counts });
+    }
+    return { project: p, copied };
+  }, { timeout: 60_000, maxWait: 10_000 });
+  // people copied from the template hear about the new project (an invite if they haven't joined yet)
+  for (const userId of copied?.memberUserIds ?? []) await announceMembership(actorOf(user), userId, [{ id: project.id, name: project.name }]);
   redirect(`/projects/${project.id}/admin/members`);
 }
 
@@ -186,7 +206,7 @@ function memberFromForm(form: FormData) {
 }
 
 export async function addMember(projectId: string, _: ActionState, form: FormData): Promise<ActionState> {
-  const { user } = await requireProjectAdmin(projectId);
+  const { user, project } = await requireProjectAdmin(projectId);
   const parsed = memberFromForm(form);
   if (!parsed.success) return fail(firstIssue(parsed.error));
   try {
@@ -196,8 +216,12 @@ export async function addMember(projectId: string, _: ActionState, form: FormDat
       await audit(tx, user.id, projectId, r.created ? "member.added" : "member.updated", { email: parsed.data.email });
       return r;
     });
+    // a new member hears about it; someone who hasn't joined yet gets the invite email (once, unless resent)
+    if (res.created || (res.invited && !(await db.user.findUnique({ where: { id: res.userId }, select: { inviteSentAt: true } }))?.inviteSentAt))
+      await announceMembership(actorOf(user), res.userId, [{ id: project.id, name: project.name }]);
     revalidatePath(`/projects/${projectId}/admin`, "layout");
-    return { ok: true, message: res.created ? `Added ${parsed.data.email}` : `Updated ${parsed.data.email}` };
+    const emailed = res.invited ? " and emailed the invite" : "";
+    return { ok: true, message: res.created ? `Added ${parsed.data.email}${emailed}` : `Updated ${parsed.data.email}` };
   } catch (e) {
     return fail((e as Error).message);
   }
@@ -238,9 +262,24 @@ export async function removeMember(projectId: string, memberId: string) {
   revalidatePath(`/projects/${projectId}/admin`, "layout");
 }
 
+/** Emails the invite link again to a member who hasn't joined yet. */
+export async function resendInvite(projectId: string, memberId: string): Promise<ActionState> {
+  const { user } = await requireProjectAdmin(projectId);
+  if (!z.string().min(1).max(64).safeParse(memberId).success) return fail("Member not found");
+  const member = await db.projectMember.findFirst({ where: { id: memberId, projectId }, include: { user: true } });
+  if (!member) return fail("Member not found");
+  if (member.user.passwordHash || !member.user.inviteToken) return fail(`${member.user.email} has already joined.`);
+  if (member.user.inviteSentAt && Date.now() - member.user.inviteSentAt.getTime() < 60_000)
+    return fail("The invite was emailed less than a minute ago.");
+  await sendInvite(actorOf(user), member.userId);
+  await db.auditEvent.create({ data: { actorId: user.id, projectId, action: "member.invite_sent", details: { email: member.user.email } } });
+  revalidatePath(`/projects/${projectId}/admin`, "layout");
+  return { ok: true, message: `Invite emailed to ${member.user.email}` };
+}
+
 /** CSV bulk invite. Unknown companies/roles are created on the fly. */
 export async function bulkInvite(projectId: string, _: ActionState, form: FormData): Promise<ActionState> {
-  const { user } = await requireProjectAdmin(projectId);
+  const { user, project } = await requireProjectAdmin(projectId);
   const csv = String(form.get("csv") ?? "");
   const services = z.array(service).safeParse(form.getAll("services"));
   if (!services.success) return fail("Invalid services");
@@ -249,6 +288,7 @@ export async function bulkInvite(projectId: string, _: ActionState, form: FormDa
   const details = errors.map((e) => `Line ${e.line}: ${e.message} (skipped)`);
   let added = 0;
   let updated = 0;
+  const announce: string[] = [];
   for (const row of rows) {
     try {
       await db.$transaction(async (tx) => {
@@ -274,14 +314,17 @@ export async function bulkInvite(projectId: string, _: ActionState, form: FormDa
           accessLevel: row.accessLevel,
           services: services.data,
         });
-        if (r.created) added++;
-        else updated++;
+        if (r.created) {
+          added++;
+          announce.push(r.userId);
+        } else updated++;
       });
     } catch (e) {
       details.push(`Line ${row.line}: ${(e as Error).message} (skipped)`);
     }
   }
-  await db.auditEvent.create({ data: { actorId: user.id, projectId, action: "member.bulk_invite", details: { added, updated } } });
+  for (const id of announce) await announceMembership(actorOf(user), id, [{ id: project.id, name: project.name }]);
+  await db.auditEvent.create({ data: { actorId: user.id, projectId, action: "member.bulk_invite", details: { added, updated, emailed: announce.length } } });
   revalidatePath(`/projects/${projectId}/admin`, "layout");
   return { ok: true, message: `${added} added, ${updated} updated`, details };
 }
@@ -300,12 +343,17 @@ export async function addUserToProjects(_: ActionState, form: FormData): Promise
   if (projects.length !== projectIds.length) return fail("Unknown project");
   try {
     await checkAccountRefs(user.accountId, parsed.data.companyId, parsed.data.roleIds);
-    await db.$transaction(async (tx) => {
+    const added = await db.$transaction(async (tx) => {
+      const out: { userId: string; project: { id: string; name: string } }[] = [];
       for (const p of projects) {
-        await upsertMember(tx, user.accountId, p.id, parsed.data);
+        const r = await upsertMember(tx, user.accountId, p.id, parsed.data);
+        if (r.created) out.push({ userId: r.userId, project: { id: p.id, name: p.name } });
         await audit(tx, user.id, p.id, "member.added_multi_project", { email: parsed.data.email, projects: projects.length });
       }
+      return out;
     });
+    // one invite (or one notice per project) listing every project they were newly added to
+    if (added.length) await announceMembership(actorOf(user), added[0].userId, added.map((a) => a.project));
   } catch (e) {
     return fail((e as Error).message);
   }

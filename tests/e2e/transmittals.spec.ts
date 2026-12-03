@@ -147,8 +147,8 @@ test("send versions to members and external emails, no-login download, log, sear
   await expect(page.getByText("No transmittals match your search.")).toBeVisible();
 
   // Thandi (a Viewer) sees only the transmittal sent to her, only her own link, and can't send
-  await thandi.getByRole("link", { name: /Victoria Falls Lodge/ }).click();
-  await thandi.getByRole("link", { name: "Transmittals" }).first().click();
+  // straight to the module: opening the project redirects on to Document Control, which can land after a quick click
+  await thandi.goto(`${await thandi.getByRole("link", { name: /Victoria Falls Lodge/ }).getAttribute("href")}/transmittals`);
   await expect(thandi.getByTestId("transmittal-row")).toHaveCount(1);
   await expect(thandi.getByRole("link", { name: "New transmittal" })).toHaveCount(0);
   await thandi.getByTestId("transmittal-row").getByRole("link").first().click();
@@ -183,6 +183,7 @@ test("transmittals work at phone width", async ({ browser }) => {
   const stamp = Date.now();
   await signUpWithProject(page, stamp, "Phone Transmittal Camp");
   await page.getByRole("link", { name: "Document Control" }).click();
+  await page.waitForLoadState("networkidle"); // the Folders toggle belongs to the Document Control page
   await page.getByRole("button", { name: "Folders" }).click();
   await page.getByTestId("folder-tree").getByRole("link", { name: "Project Files" }).click();
   await expect(page.getByRole("heading", { name: "Project Files", level: 2 })).toBeVisible();

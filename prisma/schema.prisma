@@ -73,8 +73,16 @@ model User {
   whatsappOptInAt      DateTime?
   /// notification emails; on by default
   emailNotifications   Boolean                @default(true)
+  /// ⭐ hold notification emails and send them as one daily digest each morning instead of one by one
+  emailDigest          Boolean                @default(false)
+  /// when the last daily digest went out
+  digestSentAt         DateTime?
+  /// when the invite email was last sent (null: never emailed, the link was only copied)
+  inviteSentAt         DateTime?
   notifications        Notification[]
   offlineChanges       OfflineChange[]
+  heldUploads          HeldUpload[]           @relation("HeldUploadUploader")
+  heldUploadDecisions  HeldUpload[]           @relation("HeldUploadDecider")
 }
 
 /// A trade / organisation working on projects (GC, architect, MEP sub, ...).
@@ -127,6 +135,12 @@ model Project {
   /// site coordinates (decimal degrees), used for Daily Log weather
   latitude           Float?
   longitude          Float?
+  /// account admins can mark a project as a template; new projects can copy its setup (item 15)
+  isTemplate         Boolean                @default(false)
+  /// the template this project was created from, if any
+  templateId         String?
+  template           Project?               @relation("ProjectTemplate", fields: [templateId], references: [id], onDelete: SetNull)
+  createdFromThis    Project[]              @relation("ProjectTemplate")
   createdAt          DateTime               @default(now())
   members            ProjectMember[]
   permissions        ServicePermission[]
@@ -154,8 +168,10 @@ model Project {
   documentTexts      DocumentText[]
   notifications      Notification[]
   offlineChanges     OfflineChange[]
+  heldUploads        HeldUpload[]
 
   @@unique([accountId, name])
+  @@index([accountId, isTemplate])
 }
 
 enum AccessLevel {
@@ -269,6 +285,10 @@ model Folder {
   permissions        FolderPermission[]
   autoStartWorkflows ReviewWorkflow[]   @relation("WorkflowAutoStart")
   approvedWorkflows  ReviewWorkflow[]   @relation("WorkflowApproved")
+  /// Holding area: true holds uploads for a document controller's approval, false publishes
+  /// them straight away, null follows the parent folder (off at the top).
+  holdUploads        Boolean?
+  heldUploads        HeldUpload[]
 
   @@unique([projectId, root])
   @@unique([parentId, name])
@@ -318,6 +338,7 @@ model DocumentVersion {
   transmittalDocuments TransmittalDocument[]
   issuePins            IssuePin[]
   text                 DocumentText?
+  heldUpload           HeldUpload?
 
   @@unique([documentId, number])
 }
@@ -635,6 +656,10 @@ model TransmittalRecipient {
   email         String
   name          String?
   firstOpenedAt DateTime?
+  /// the email carrying the link: null for transmittals sent before item 13
+  emailStatus   DeliveryStatus?
+  emailError    String?
+  emailedAt     DateTime?
   downloads     TransmittalDownload[]
 
   @@unique([transmittalId, email])
@@ -657,18 +682,31 @@ model TransmittalDownload {
 
 // ---------- Issues ----------
 
-/// A place in the project: Site → Zone → Villa/Suite → Room. Item 16 adds CSV import.
+/// What a place is in the resort hierarchy: Site → Zone → Villa/Suite → Room (Area for anything else).
+enum LocationKind {
+  SITE
+  ZONE
+  VILLA
+  SUITE
+  ROOM
+  AREA
+}
+
+/// A place in the project: Site → Zone → Villa/Suite → Room. Built on the Locations page or imported from CSV.
 model Location {
-  id         String      @id @default(cuid())
+  id         String        @id @default(cuid())
   projectId  String
-  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project    Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   parentId   String?
-  parent     Location?   @relation("LocationTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children   Location[]  @relation("LocationTree")
+  parent     Location?     @relation("LocationTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   Location[]    @relation("LocationTree")
   name       String
-  createdAt  DateTime    @default(now())
+  /// null for places made before item 16: shown as the default for their depth
+  kind       LocationKind?
+  createdAt  DateTime      @default(now())
   issues     Issue[]
   checklists Checklist[]
+  photos     Photo[]
 
   @@unique([projectId, parentId, name])
   @@index([projectId])
@@ -860,11 +898,15 @@ model Photo {
   height          Int
   size            Int
   caption         String?
+  /// where a project photo was taken; photos on issues and checklists use theirs unless set
+  locationId      String?
+  location        Location?      @relation(fields: [locationId], references: [id], onDelete: SetNull)
   uploadedById    String?
   uploadedBy      User?          @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
   createdAt       DateTime       @default(now())
 
   @@index([projectId, createdAt])
+  @@index([locationId])
   @@index([issueId])
   @@index([checklistItemId])
   @@index([dailyLogId])
@@ -1170,25 +1212,25 @@ enum TextIndexMethod {
 
 /// Text extracted from a document version by the background indexer, searchable through `search`.
 model DocumentText {
-  id         String                   @id @default(cuid())
-  projectId  String
-  project    Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  versionId  String                   @unique
-  version    DocumentVersion          @relation(fields: [versionId], references: [id], onDelete: Cascade)
-  status     TextIndexStatus          @default(PENDING)
-  method     TextIndexMethod?
+  id        String                   @id @default(cuid())
+  projectId String
+  project   Project                  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versionId String                   @unique
+  version   DocumentVersion          @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  status    TextIndexStatus          @default(PENDING)
+  method    TextIndexMethod?
   /// normalised text, capped (see MAX_TEXT_CHARS)
-  text       String                   @default("")
-  chars      Int                      @default(0)
-  pages      Int?
-  error      String?
-  attempts   Int                      @default(0)
-  startedAt  DateTime?
-  indexedAt  DateTime?
-  createdAt  DateTime                 @default(now())
-  updatedAt  DateTime                 @updatedAt
+  text      String                   @default("")
+  chars     Int                      @default(0)
+  pages     Int?
+  error     String?
+  attempts  Int                      @default(0)
+  startedAt DateTime?
+  indexedAt DateTime?
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @updatedAt
   /// file name (weight A) + text (weight B), written by the indexer with raw SQL
-  search     Unsupported("tsvector")?
+  search    Unsupported("tsvector")?
 
   @@index([projectId, status])
   @@index([status, updatedAt])
@@ -1240,6 +1282,8 @@ model NotificationDelivery {
   error          String?
   attempts       Int                 @default(0)
   sentAt         DateTime?
+  /// an email held for the user's daily digest instead of being sent straight away
+  digest         Boolean             @default(false)
   createdAt      DateTime            @default(now())
 
   @@unique([notificationId, channel])
@@ -1275,4 +1319,41 @@ model OfflineChange {
   updatedAt DateTime            @updatedAt
 
   @@index([projectId, userId, createdAt])
+}
+
+enum HeldUploadStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+/// An upload to a folder with a holding area. The file is stored but is not a document
+/// (no version, sheets, search or reviews) until a document controller approves it.
+model HeldUpload {
+  id           String           @id @default(cuid())
+  projectId    String
+  project      Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  folderId     String
+  folder       Folder           @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  storageKey   String           @unique
+  fileName     String
+  size         Int
+  contentType  String
+  uploadedById String?
+  uploadedBy   User?            @relation("HeldUploadUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now())
+  status       HeldUploadStatus @default(PENDING)
+  decidedById  String?
+  decidedBy    User?            @relation("HeldUploadDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt    DateTime?
+  /// reason for a rejection, or a note with an approval
+  note         String?
+  /// the document version created when it was approved
+  versionId    String?          @unique
+  version      DocumentVersion? @relation(fields: [versionId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, status])
+  @@index([folderId, status])
+  @@index([uploadedById, status])
 }
